@@ -1,0 +1,17 @@
+{
+  "schema": "aic-test-replay-v1",
+  "replay_id": "523f34b4894f2d01",
+  "path": "tests/unit",
+  "mode": "all",
+  "filter": "ptype_005",
+  "seed": 0,
+  "time_ms": "1767225600000",
+  "mock_no_real_io": true,
+  "mock_io_capture": true,
+  "trace_id": null,
+  "failed_cases": [
+    "tests/unit/core_tests.aic::test_ptype_005_typed_bind_selects_explicit_formats_for_binary_and_text_families",
+    "tests/unit/core_tests.aic::test_ptype_005_typed_bind_uses_implicit_text_formats_when_binary_absent"
+  ],
+  "generated_at_ms": 1772645668410
+}

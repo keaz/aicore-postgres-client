@@ -1,0 +1,16 @@
+{
+  "schema": "aic-test-replay-v1",
+  "replay_id": "16afb8f80c322122",
+  "path": "tests/integration",
+  "mode": "all",
+  "filter": "ptype_018",
+  "seed": 0,
+  "time_ms": "1767225600000",
+  "mock_no_real_io": false,
+  "mock_io_capture": false,
+  "trace_id": null,
+  "failed_cases": [
+    "tests/integration/ptype_018_live_tests.aic::test_live_ptype_018_array_families_typed_bind_and_decode_with_nulls"
+  ],
+  "generated_at_ms": 1772644680170
+}

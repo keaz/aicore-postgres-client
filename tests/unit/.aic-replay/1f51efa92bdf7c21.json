@@ -1,0 +1,17 @@
+{
+  "schema": "aic-test-replay-v1",
+  "replay_id": "1f51efa92bdf7c21",
+  "path": "/Users/kasunranasinghe/Projects/Aicore/postgres-client/tests/unit",
+  "mode": "all",
+  "filter": "ptype_018",
+  "seed": 0,
+  "time_ms": "1767225600000",
+  "mock_no_real_io": true,
+  "mock_io_capture": true,
+  "trace_id": null,
+  "failed_cases": [
+    "/Users/kasunranasinghe/Projects/Aicore/postgres-client/tests/unit/ptype_018_tests.aic::test_ptype_018_array_decode_1d_2d_with_null_elements",
+    "/Users/kasunranasinghe/Projects/Aicore/postgres-client/tests/unit/ptype_018_tests.aic::test_ptype_018_array_typed_bind_oids_and_literals_with_nulls"
+  ],
+  "generated_at_ms": 1772644538895
+}

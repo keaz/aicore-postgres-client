@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: aic-postgres-client-it
+    environment:
+      POSTGRES_USER: aic
+      POSTGRES_PASSWORD: aicpass
+      POSTGRES_DB: aicdb
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+    ports:
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aic -d aicdb"]
+      interval: 2s
+      timeout: 2s
+      retries: 30

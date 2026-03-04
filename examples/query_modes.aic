@@ -1,0 +1,128 @@
+module pg.examples.query_modes;
+
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+import std.io;
+import std.string;
+import std.vec;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_query(err: PgError, fallback: PgClient) -> PgQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: fallback,
+        result: empty_result(),
+    }
+}
+
+fn panic_typed(err: PgError, fallback: PgClient) -> PgTypedQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgTypedQueryOutcome {
+        client: fallback,
+        result: empty_typed_result(),
+    }
+}
+
+fn panic_prepare(err: PgError, fallback: PgClient, statement_name: String) -> PgPrepareOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgPrepareOutcome {
+        client: fallback,
+        statement: empty_prepared_statement(statement_name),
+    }
+}
+
+fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_simple(client: PgClient, sql: String) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute_simple(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query(err, client),
+    }
+}
+
+fn must_prepare_extended(client: PgClient, statement_name: String, sql: String) -> PgPrepareOutcome effects { io, net, time } capabilities { io, net, time } {
+    match prepare_extended(client, statement_name, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_prepare(err, client, statement_name),
+    }
+}
+
+fn must_extended_rows(client: PgClient, statement_name: String, params: Vec[PgParam]) -> PgTypedQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute_extended_prepared_rows(client, statement_name, params) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_typed(err, client),
+    }
+}
+
+fn first_cell_text(result: PgResult) -> String {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    match vec.get(row.values, 0) {
+        Some(v) => match v {
+            Some(text) => text,
+            None => "",
+        },
+        None => "",
+    }
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+
+    let simple = must_simple(client, "SELECT 'simple-mode'::text");
+    client = simple.client;
+    println_str(string.format("simple result: {0}", vec.vec_of(first_cell_text(simple.result))));
+
+    let prepared = must_prepare_extended(client, "query_modes_add", "SELECT $1::int + $2::int AS total");
+    client = prepared.client;
+    let params = vec.append(vec.vec_of(ParamInt(20)), vec.vec_of(ParamInt(22)));
+    let extended = must_extended_rows(client, "query_modes_add", params);
+    client = extended.client;
+
+    let row = match typed_result_row_at(extended.result, 0) {
+        Ok(v) => v,
+        Err(_) => empty_typed_row(),
+    };
+    let total = match typed_row_get_int(row, 0) {
+        Ok(v) => v,
+        Err(_) => -1,
+    };
+    println_str(string.format("extended result: {0}", vec.vec_of(string.int_to_string(total))));
+
+    client = match close_prepared(client, "query_modes_add") {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+    client = match close(client) {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+    let _closed_ok = client.closed;
+    0
+}

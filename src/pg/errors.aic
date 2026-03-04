@@ -1,0 +1,173 @@
+module pg.errors;
+
+import std.buffer;
+import std.crypto;
+import std.net;
+import std.string;
+import std.tls;
+import std.vec;
+
+pub struct PgServerError {
+    pub severity: String,
+    pub severity_localized: String,
+    pub code: String,
+    pub message: String,
+    pub detail: String,
+    pub hint: String,
+    pub position: String,
+    pub internal_position: String,
+    pub internal_query: String,
+    pub where_context: String,
+    pub schema: String,
+    pub table: String,
+    pub column: String,
+    pub datatype: String,
+    pub constraint: String,
+    pub file: String,
+    pub source_line: String,
+    pub routine: String,
+}
+
+pub enum PgError {
+    Config(String),
+    Protocol(String),
+    Auth(String),
+    Server(PgServerError),
+    Buffer(BufferError),
+    Net(NetError),
+    Tls(TlsError),
+    Stream(ByteStreamError),
+    Crypto(CryptoError),
+    Closed,
+}
+
+pub fn protocol_error(message: String) -> PgError {
+    Protocol(message)
+}
+
+pub fn config_error(message: String) -> PgError {
+    Config(message)
+}
+
+pub fn auth_error(message: String) -> PgError {
+    Auth(message)
+}
+
+pub fn from_buffer(err: BufferError) -> PgError {
+    Buffer(err)
+}
+
+pub fn from_net(err: NetError) -> PgError {
+    Net(err)
+}
+
+pub fn from_tls(err: TlsError) -> PgError {
+    Tls(err)
+}
+
+pub fn from_stream(err: ByteStreamError) -> PgError {
+    Stream(err)
+}
+
+pub fn from_crypto(err: CryptoError) -> PgError {
+    Crypto(err)
+}
+
+pub fn message(err: PgError) -> String {
+    match err {
+        Config(text) => text,
+        Protocol(text) => text,
+        Auth(text) => text,
+        Server(server) => server.message,
+        Buffer(_) => "buffer error",
+        Net(_) => "network error",
+        Tls(_) => "tls error",
+        Stream(_) => "stream error",
+        Crypto(_) => "crypto error",
+        Closed() => "connection closed",
+    }
+}
+
+pub fn is_retryable(err: PgError) -> Bool {
+    match err {
+        Net(net_err) => is_net_timeout(net_err),
+        Tls(tls_err) => is_tls_timeout(tls_err),
+        Stream(stream_err) => is_stream_timeout(stream_err),
+        _ => false,
+    }
+}
+
+fn is_stream_timeout(err: ByteStreamError) -> Bool {
+    match err {
+        Net(net_err) => is_net_timeout(net_err),
+        Tls(tls_err) => is_tls_timeout(tls_err),
+    }
+}
+
+fn is_net_timeout(err: NetError) -> Bool {
+    match err {
+        Timeout => true,
+        _ => false,
+    }
+}
+
+fn is_tls_timeout(err: TlsError) -> Bool {
+    match err {
+        Timeout => true,
+        _ => false,
+    }
+}
+
+pub fn empty_server_error() -> PgServerError {
+    PgServerError {
+        severity: "",
+        severity_localized: "",
+        code: "",
+        message: "",
+        detail: "",
+        hint: "",
+        position: "",
+        internal_position: "",
+        internal_query: "",
+        where_context: "",
+        schema: "",
+        table: "",
+        column: "",
+        datatype: "",
+        constraint: "",
+        file: "",
+        source_line: "",
+        routine: "",
+    }
+}
+
+pub fn server_error_with_message(message: String) -> PgError {
+    Server(PgServerError {
+        severity: "ERROR",
+        severity_localized: "ERROR",
+        code: "",
+        message: message,
+        detail: "",
+        hint: "",
+        position: "",
+        internal_position: "",
+        internal_query: "",
+        where_context: "",
+        schema: "",
+        table: "",
+        column: "",
+        datatype: "",
+        constraint: "",
+        file: "",
+        source_line: "",
+        routine: "",
+    })
+}
+
+pub fn server_error_to_string(err: PgServerError) -> String {
+    if string.len(err.code) == 0 {
+        err.message
+    } else {
+        string.format("[{0}] {1}", vec.append(vec.vec_of(err.code), vec.vec_of(err.message)))
+    }
+}

@@ -1,0 +1,104 @@
+module pg.examples.error_diagnostics;
+
+import std.bytes;
+import std.io;
+import std.string;
+import std.vec;
+import pg.codec;
+import pg.errors;
+
+fn bytes_from_values_or_empty(raw: Vec[Int]) -> Bytes {
+    match bytes.from_byte_values(raw) {
+        Ok(value) => value,
+        Err(_) => bytes.empty(),
+    }
+}
+
+fn join_bytes(parts: Vec[Bytes]) -> Bytes {
+    let mut raw: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    while i < parts.len {
+        let part = match vec.get(parts, i) {
+            Some(value) => value,
+            None => bytes.empty(),
+        };
+        raw = vec.append(raw, bytes.to_byte_values(part));
+        i = i + 1;
+    };
+    bytes_from_values_or_empty(raw)
+}
+
+fn error_field(code: Int, value: String) -> Bytes {
+    let mut raw = vec.append(vec.vec_of(code), bytes.to_byte_values(bytes.from_string(value)));
+    raw = vec.push(raw, 0);
+    bytes_from_values_or_empty(raw)
+}
+
+fn build_error_payload(fields: Vec[Bytes]) -> Bytes {
+    let mut raw = bytes.to_byte_values(join_bytes(fields));
+    raw = vec.push(raw, 0);
+    bytes_from_values_or_empty(raw)
+}
+
+fn format_diagnostic(label: String, value: String) -> String {
+    string.format("{0}: {1}", vec.append(vec.vec_of(label), vec.vec_of(value)))
+}
+
+fn print_server_error(server: PgServerError) -> () effects { io } capabilities { io } {
+    println_str(format_diagnostic("severity", server.severity));
+    println_str(format_diagnostic("severity_localized", server.severity_localized));
+    println_str(format_diagnostic("code", server.code));
+    println_str(format_diagnostic("message", server.message));
+    println_str(format_diagnostic("detail", server.detail));
+    println_str(format_diagnostic("hint", server.hint));
+    println_str(format_diagnostic("position", server.position));
+    println_str(format_diagnostic("internal_position", server.internal_position));
+    println_str(format_diagnostic("internal_query", server.internal_query));
+    println_str(format_diagnostic("where", server.where_context));
+    println_str(format_diagnostic("schema", server.schema));
+    println_str(format_diagnostic("table", server.table));
+    println_str(format_diagnostic("column", server.column));
+    println_str(format_diagnostic("datatype", server.datatype));
+    println_str(format_diagnostic("constraint", server.constraint));
+    println_str(format_diagnostic("file", server.file));
+    println_str(format_diagnostic("line", server.source_line));
+    println_str(format_diagnostic("routine", server.routine));
+}
+
+fn print_parsed_error(server: PgServerError) -> Int effects { io } capabilities { io } {
+    println_str("parsed ErrorResponse diagnostics:");
+    print_server_error(server);
+    0
+}
+
+fn print_parse_failure(err: PgError) -> Int effects { io } capabilities { io } {
+    println_str(string.format("parse failed: {0}", vec.vec_of(message(err))));
+    1
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut fields: Vec[Bytes] = vec.new_vec();
+    fields = vec.push(fields, error_field(83, "ERREUR"));
+    fields = vec.push(fields, error_field(86, "ERROR"));
+    fields = vec.push(fields, error_field(67, "23505"));
+    fields = vec.push(fields, error_field(77, "duplicate key value violates unique constraint"));
+    fields = vec.push(fields, error_field(68, "Key (email)=(dev@example.com) already exists."));
+    fields = vec.push(fields, error_field(72, "Use ON CONFLICT DO NOTHING to tolerate duplicates."));
+    fields = vec.push(fields, error_field(80, "42"));
+    fields = vec.push(fields, error_field(112, "15"));
+    fields = vec.push(fields, error_field(113, "INSERT INTO users(email) VALUES(param_email)"));
+    fields = vec.push(fields, error_field(87, "while inserting index tuple"));
+    fields = vec.push(fields, error_field(115, "public"));
+    fields = vec.push(fields, error_field(116, "users"));
+    fields = vec.push(fields, error_field(99, "email"));
+    fields = vec.push(fields, error_field(100, "text"));
+    fields = vec.push(fields, error_field(110, "users_email_key"));
+    fields = vec.push(fields, error_field(70, "nbtinsert.c"));
+    fields = vec.push(fields, error_field(76, "406"));
+    fields = vec.push(fields, error_field(82, "_bt_check_unique"));
+
+    match parse_server_error(build_error_payload(fields)) {
+        Ok(server) => print_parsed_error(server),
+        Err(err) => print_parse_failure(err),
+    }
+}

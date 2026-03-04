@@ -1,0 +1,4664 @@
+module pg.types;
+
+import std.bytes;
+import std.string;
+import std.vec;
+
+pub struct PgParameterStatus {
+    pub key: String,
+    pub value: String,
+}
+
+pub struct PgColumn {
+    pub name: String,
+    pub table_oid: Int,
+    pub attr_number: Int,
+    pub type_oid: Int,
+    pub type_size: Int,
+    pub type_modifier: Int,
+    pub format_code: Int,
+}
+
+pub struct PgRow {
+    pub values: Vec[Option[String]],
+}
+
+pub struct PgResult {
+    pub command_tag: String,
+    pub affected_rows: Int,
+    pub columns: Vec[PgColumn],
+    pub rows: Vec[PgRow],
+}
+
+pub enum PgRangeBound {
+    Unbounded,
+    Inclusive(String),
+    Exclusive(String),
+}
+
+pub struct PgRange {
+    pub empty: Bool,
+    pub lower: PgRangeBound,
+    pub upper: PgRangeBound,
+}
+
+pub struct PgPoint {
+    pub x: Float,
+    pub y: Float,
+}
+
+pub struct PgLine {
+    pub a: Float,
+    pub b: Float,
+    pub c: Float,
+}
+
+pub struct PgLseg {
+    pub p1: PgPoint,
+    pub p2: PgPoint,
+}
+
+pub struct PgBox {
+    pub high: PgPoint,
+    pub low: PgPoint,
+}
+
+pub struct PgPath {
+    pub closed: Bool,
+    pub points: Vec[PgPoint],
+}
+
+pub struct PgPolygon {
+    pub points: Vec[PgPoint],
+}
+
+pub struct PgCircle {
+    pub center: PgPoint,
+    pub radius: Float,
+}
+
+pub enum PgTypeHintKind {
+    OtherType,
+    EnumType,
+    DomainType,
+    CompositeType,
+}
+
+pub struct PgTypeHint {
+    pub oid: Int,
+    pub type_name: String,
+    pub kind: PgTypeHintKind,
+    pub domain_base_oid: Int,
+}
+
+pub struct PgEnumValue {
+    pub type_oid: Int,
+    pub type_name: String,
+    pub label: String,
+}
+
+pub struct PgDomainValue {
+    pub type_oid: Int,
+    pub type_name: String,
+    pub domain_base_oid: Int,
+    pub text: String,
+}
+
+pub struct PgCompositeValue {
+    pub type_oid: Int,
+    pub type_name: String,
+    pub fields: Vec[Option[String]],
+}
+
+pub struct PgExtensionCodec {
+    pub codec_name: String,
+    pub type_oid: Int,
+    pub type_name: String,
+}
+
+pub struct PgExtensionValue {
+    pub codec_name: String,
+    pub type_oid: Int,
+    pub type_name: String,
+    pub text: String,
+}
+
+pub enum PgScalarValue {
+    Bool(Bool),
+    Int(Int),
+    Float(Float),
+    Numeric(String),
+    Text(String),
+    Bytes(Bytes),
+    Json(String),
+    Jsonb(String),
+    Uuid(String),
+    Date(String),
+    Time(String),
+    Timetz(String),
+    Interval(String),
+    Timestamp(String),
+    Timestamptz(String),
+    Inet(String),
+    Cidr(String),
+    Macaddr(String),
+    Bit(String),
+    Varbit(String),
+    Xml(String),
+    Money(String),
+    Tsvector(String),
+    Tsquery(String),
+    Int4Range(PgRange),
+    Int8Range(PgRange),
+    NumRange(PgRange),
+    TsRange(PgRange),
+    TstzRange(PgRange),
+    DateRange(PgRange),
+    Int4MultiRange(Vec[PgRange]),
+    Int8MultiRange(Vec[PgRange]),
+    NumMultiRange(Vec[PgRange]),
+    TsMultiRange(Vec[PgRange]),
+    TstzMultiRange(Vec[PgRange]),
+    DateMultiRange(Vec[PgRange]),
+    Point(PgPoint),
+    Line(PgLine),
+    Lseg(PgLseg),
+    Box(PgBox),
+    Path(PgPath),
+    Polygon(PgPolygon),
+    Circle(PgCircle),
+    EnumValue(PgEnumValue),
+    DomainValue(PgDomainValue),
+    CompositeValue(PgCompositeValue),
+    ExtensionValue(PgExtensionValue),
+    BoolArray(Vec[Option[Bool]]),
+    Int2Array(Vec[Option[Int]]),
+    Int8Array(Vec[Option[Int]]),
+    Float4Array(Vec[Option[Float]]),
+    Float8Array(Vec[Option[Float]]),
+    NumericArray(Vec[Option[String]]),
+    ByteaArray(Vec[Option[Bytes]]),
+    DateArray(Vec[Option[String]]),
+    TimestamptzArray(Vec[Option[String]]),
+    InetArray(Vec[Option[String]]),
+    TextArray(Vec[Option[String]]),
+    IntArray(Vec[Option[Int]]),
+    UuidArray(Vec[Option[String]]),
+    TimestampArray(Vec[Option[String]]),
+    JsonbArray(Vec[Option[String]]),
+    TextArray2D(Vec[Vec[Option[String]]]),
+    IntArray2D(Vec[Vec[Option[Int]]]),
+}
+
+pub enum PgValue {
+    DbNull,
+    Scalar(PgScalarValue),
+}
+
+pub struct PgTypedRow {
+    pub values: Vec[PgValue],
+}
+
+pub struct PgTypedResult {
+    pub command_tag: String,
+    pub affected_rows: Int,
+    pub columns: Vec[PgColumn],
+    pub rows: Vec[PgTypedRow],
+}
+
+pub enum PgParam {
+    DbNull,
+    ParamBool(Bool),
+    ParamInt(Int),
+    ParamFloat(Float),
+    ParamNumeric(String),
+    ParamText(String),
+    ParamBytes(Bytes),
+    ParamJson(String),
+    ParamJsonb(String),
+    ParamUuid(String),
+    ParamDate(String),
+    ParamTime(String),
+    ParamTimetz(String),
+    ParamInterval(String),
+    ParamTimestamp(String),
+    ParamTimestamptz(String),
+    ParamInet(String),
+    ParamCidr(String),
+    ParamMacaddr(String),
+    ParamBit(String),
+    ParamVarbit(String),
+    ParamXml(String),
+    ParamMoney(String),
+    ParamTsvector(String),
+    ParamTsquery(String),
+    ParamInt4Range(PgRange),
+    ParamInt8Range(PgRange),
+    ParamNumRange(PgRange),
+    ParamTsRange(PgRange),
+    ParamTstzRange(PgRange),
+    ParamDateRange(PgRange),
+    ParamInt4MultiRange(Vec[PgRange]),
+    ParamInt8MultiRange(Vec[PgRange]),
+    ParamNumMultiRange(Vec[PgRange]),
+    ParamTsMultiRange(Vec[PgRange]),
+    ParamTstzMultiRange(Vec[PgRange]),
+    ParamDateMultiRange(Vec[PgRange]),
+    ParamPoint(PgPoint),
+    ParamLine(PgLine),
+    ParamLseg(PgLseg),
+    ParamBox(PgBox),
+    ParamPath(PgPath),
+    ParamPolygon(PgPolygon),
+    ParamCircle(PgCircle),
+    ParamEnum(String),
+    ParamDomain(String),
+    ParamComposite(Vec[Option[String]]),
+    ParamExtension(String),
+    ParamBoolArray(Vec[Option[Bool]]),
+    ParamInt2Array(Vec[Option[Int]]),
+    ParamInt8Array(Vec[Option[Int]]),
+    ParamFloat4Array(Vec[Option[Float]]),
+    ParamFloat8Array(Vec[Option[Float]]),
+    ParamNumericArray(Vec[Option[String]]),
+    ParamByteaArray(Vec[Option[Bytes]]),
+    ParamDateArray(Vec[Option[String]]),
+    ParamTimestamptzArray(Vec[Option[String]]),
+    ParamInetArray(Vec[Option[String]]),
+    ParamTextArray(Vec[Option[String]]),
+    ParamIntArray(Vec[Option[Int]]),
+    ParamUuidArray(Vec[Option[String]]),
+    ParamTimestampArray(Vec[Option[String]]),
+    ParamJsonbArray(Vec[Option[String]]),
+    ParamTextArray2D(Vec[Vec[Option[String]]]),
+    ParamIntArray2D(Vec[Vec[Option[Int]]]),
+}
+
+pub enum PgOidCodecFamily {
+    OidCodecUnknown,
+    OidCodecScalar,
+    OidCodecArray,
+    OidCodecRange,
+    OidCodecGeometry,
+}
+
+pub fn pg_format_text() -> Int { 0 }
+pub fn pg_format_binary() -> Int { 1 }
+
+pub fn pg_is_text_format(format_code: Int) -> Bool {
+    format_code == pg_format_text()
+}
+
+pub fn pg_is_binary_format(format_code: Int) -> Bool {
+    format_code == pg_format_binary()
+}
+
+pub fn pg_oid_bool() -> Int { 16 }
+pub fn pg_oid_bytea() -> Int { 17 }
+pub fn pg_oid_name() -> Int { 19 }
+pub fn pg_oid_int8() -> Int { 20 }
+pub fn pg_oid_int2() -> Int { 21 }
+pub fn pg_oid_int4() -> Int { 23 }
+pub fn pg_oid_regprocedure() -> Int { 2202 }
+pub fn pg_oid_regclass() -> Int { 2205 }
+pub fn pg_oid_regtype() -> Int { 2206 }
+pub fn pg_oid_text() -> Int { 25 }
+pub fn pg_oid_oid() -> Int { 26 }
+pub fn pg_oid_float4() -> Int { 700 }
+pub fn pg_oid_float8() -> Int { 701 }
+pub fn pg_oid_money() -> Int { 790 }
+pub fn pg_oid_macaddr() -> Int { 829 }
+pub fn pg_oid_bpchar() -> Int { 1042 }
+pub fn pg_oid_varchar() -> Int { 1043 }
+pub fn pg_oid_inet() -> Int { 869 }
+pub fn pg_oid_cidr() -> Int { 650 }
+pub fn pg_oid_xml() -> Int { 142 }
+pub fn pg_oid_json() -> Int { 114 }
+pub fn pg_oid_numeric() -> Int { 1700 }
+pub fn pg_oid_uuid() -> Int { 2950 }
+pub fn pg_oid_jsonb() -> Int { 3802 }
+pub fn pg_oid_date() -> Int { 1082 }
+pub fn pg_oid_time() -> Int { 1083 }
+pub fn pg_oid_timetz() -> Int { 1266 }
+pub fn pg_oid_interval() -> Int { 1186 }
+pub fn pg_oid_timestamp() -> Int { 1114 }
+pub fn pg_oid_timestamptz() -> Int { 1184 }
+pub fn pg_oid_bit() -> Int { 1560 }
+pub fn pg_oid_varbit() -> Int { 1562 }
+pub fn pg_oid_tsvector() -> Int { 3614 }
+pub fn pg_oid_tsquery() -> Int { 3615 }
+pub fn pg_oid_point() -> Int { 600 }
+pub fn pg_oid_lseg() -> Int { 601 }
+pub fn pg_oid_path() -> Int { 602 }
+pub fn pg_oid_box() -> Int { 603 }
+pub fn pg_oid_polygon() -> Int { 604 }
+pub fn pg_oid_line() -> Int { 628 }
+pub fn pg_oid_circle() -> Int { 718 }
+pub fn pg_oid_bool_array() -> Int { 1000 }
+pub fn pg_oid_bytea_array() -> Int { 1001 }
+pub fn pg_oid_int2_array() -> Int { 1005 }
+pub fn pg_oid_text_array() -> Int { 1009 }
+pub fn pg_oid_int4_array() -> Int { 1007 }
+pub fn pg_oid_int8_array() -> Int { 1016 }
+pub fn pg_oid_float4_array() -> Int { 1021 }
+pub fn pg_oid_float8_array() -> Int { 1022 }
+pub fn pg_oid_inet_array() -> Int { 1041 }
+pub fn pg_oid_date_array() -> Int { 1182 }
+pub fn pg_oid_timestamptz_array() -> Int { 1185 }
+pub fn pg_oid_numeric_array() -> Int { 1231 }
+pub fn pg_oid_uuid_array() -> Int { 2951 }
+pub fn pg_oid_timestamp_array() -> Int { 1115 }
+pub fn pg_oid_jsonb_array() -> Int { 3807 }
+pub fn pg_oid_int4_range() -> Int { 3904 }
+pub fn pg_oid_num_range() -> Int { 3906 }
+pub fn pg_oid_ts_range() -> Int { 3908 }
+pub fn pg_oid_tstz_range() -> Int { 3910 }
+pub fn pg_oid_date_range() -> Int { 3912 }
+pub fn pg_oid_int8_range() -> Int { 3926 }
+pub fn pg_oid_int4_multirange() -> Int { 4451 }
+pub fn pg_oid_num_multirange() -> Int { 4532 }
+pub fn pg_oid_ts_multirange() -> Int { 4533 }
+pub fn pg_oid_tstz_multirange() -> Int { 4534 }
+pub fn pg_oid_date_multirange() -> Int { 4535 }
+pub fn pg_oid_int8_multirange() -> Int { 4536 }
+pub fn pg_oid_regnamespace() -> Int { 4089 }
+pub fn pg_oid_regrole() -> Int { 4096 }
+
+pub fn pg_type_name_for_oid(type_oid: Int) -> String {
+    if type_oid == pg_oid_bool() {
+        "bool"
+    } else if type_oid == pg_oid_bytea() {
+        "bytea"
+    } else if type_oid == pg_oid_name() {
+        "name"
+    } else if type_oid == pg_oid_int8() {
+        "int8"
+    } else if type_oid == pg_oid_int2() {
+        "int2"
+    } else if type_oid == pg_oid_int4() {
+        "int4"
+    } else if type_oid == pg_oid_regprocedure() {
+        "regprocedure"
+    } else if type_oid == pg_oid_regclass() {
+        "regclass"
+    } else if type_oid == pg_oid_regtype() {
+        "regtype"
+    } else if type_oid == pg_oid_text() {
+        "text"
+    } else if type_oid == pg_oid_oid() {
+        "oid"
+    } else if type_oid == pg_oid_float4() {
+        "float4"
+    } else if type_oid == pg_oid_float8() {
+        "float8"
+    } else if type_oid == pg_oid_money() {
+        "money"
+    } else if type_oid == pg_oid_macaddr() {
+        "macaddr"
+    } else if type_oid == pg_oid_bpchar() {
+        "bpchar"
+    } else if type_oid == pg_oid_varchar() {
+        "varchar"
+    } else if type_oid == pg_oid_inet() {
+        "inet"
+    } else if type_oid == pg_oid_cidr() {
+        "cidr"
+    } else if type_oid == pg_oid_xml() {
+        "xml"
+    } else if type_oid == pg_oid_json() {
+        "json"
+    } else if type_oid == pg_oid_numeric() {
+        "numeric"
+    } else if type_oid == pg_oid_uuid() {
+        "uuid"
+    } else if type_oid == pg_oid_jsonb() {
+        "jsonb"
+    } else if type_oid == pg_oid_date() {
+        "date"
+    } else if type_oid == pg_oid_time() {
+        "time"
+    } else if type_oid == pg_oid_timetz() {
+        "timetz"
+    } else if type_oid == pg_oid_interval() {
+        "interval"
+    } else if type_oid == pg_oid_timestamp() {
+        "timestamp"
+    } else if type_oid == pg_oid_timestamptz() {
+        "timestamptz"
+    } else if type_oid == pg_oid_bit() {
+        "bit"
+    } else if type_oid == pg_oid_varbit() {
+        "varbit"
+    } else if type_oid == pg_oid_tsvector() {
+        "tsvector"
+    } else if type_oid == pg_oid_tsquery() {
+        "tsquery"
+    } else if type_oid == pg_oid_point() {
+        "point"
+    } else if type_oid == pg_oid_lseg() {
+        "lseg"
+    } else if type_oid == pg_oid_path() {
+        "path"
+    } else if type_oid == pg_oid_box() {
+        "box"
+    } else if type_oid == pg_oid_polygon() {
+        "polygon"
+    } else if type_oid == pg_oid_line() {
+        "line"
+    } else if type_oid == pg_oid_circle() {
+        "circle"
+    } else if type_oid == pg_oid_bool_array() {
+        "_bool"
+    } else if type_oid == pg_oid_bytea_array() {
+        "_bytea"
+    } else if type_oid == pg_oid_int2_array() {
+        "_int2"
+    } else if type_oid == pg_oid_text_array() {
+        "_text"
+    } else if type_oid == pg_oid_int4_array() {
+        "_int4"
+    } else if type_oid == pg_oid_int8_array() {
+        "_int8"
+    } else if type_oid == pg_oid_float4_array() {
+        "_float4"
+    } else if type_oid == pg_oid_float8_array() {
+        "_float8"
+    } else if type_oid == pg_oid_inet_array() {
+        "_inet"
+    } else if type_oid == pg_oid_date_array() {
+        "_date"
+    } else if type_oid == pg_oid_timestamptz_array() {
+        "_timestamptz"
+    } else if type_oid == pg_oid_numeric_array() {
+        "_numeric"
+    } else if type_oid == pg_oid_uuid_array() {
+        "_uuid"
+    } else if type_oid == pg_oid_timestamp_array() {
+        "_timestamp"
+    } else if type_oid == pg_oid_jsonb_array() {
+        "_jsonb"
+    } else if type_oid == pg_oid_int4_range() {
+        "int4range"
+    } else if type_oid == pg_oid_num_range() {
+        "numrange"
+    } else if type_oid == pg_oid_ts_range() {
+        "tsrange"
+    } else if type_oid == pg_oid_tstz_range() {
+        "tstzrange"
+    } else if type_oid == pg_oid_date_range() {
+        "daterange"
+    } else if type_oid == pg_oid_int8_range() {
+        "int8range"
+    } else if type_oid == pg_oid_int4_multirange() {
+        "int4multirange"
+    } else if type_oid == pg_oid_num_multirange() {
+        "nummultirange"
+    } else if type_oid == pg_oid_ts_multirange() {
+        "tsmultirange"
+    } else if type_oid == pg_oid_tstz_multirange() {
+        "tstzmultirange"
+    } else if type_oid == pg_oid_date_multirange() {
+        "datemultirange"
+    } else if type_oid == pg_oid_int8_multirange() {
+        "int8multirange"
+    } else if type_oid == pg_oid_regnamespace() {
+        "regnamespace"
+    } else if type_oid == pg_oid_regrole() {
+        "regrole"
+    } else {
+        ""
+    }
+}
+
+pub fn pg_is_array_type_oid(type_oid: Int) -> Bool {
+    type_oid == pg_oid_bool_array()
+        || type_oid == pg_oid_bytea_array()
+        || type_oid == pg_oid_int2_array()
+        || type_oid == pg_oid_text_array()
+        || type_oid == pg_oid_int4_array()
+        || type_oid == pg_oid_int8_array()
+        || type_oid == pg_oid_float4_array()
+        || type_oid == pg_oid_float8_array()
+        || type_oid == pg_oid_inet_array()
+        || type_oid == pg_oid_date_array()
+        || type_oid == pg_oid_timestamptz_array()
+        || type_oid == pg_oid_numeric_array()
+        || type_oid == pg_oid_uuid_array()
+        || type_oid == pg_oid_timestamp_array()
+        || type_oid == pg_oid_jsonb_array()
+}
+
+pub fn pg_is_range_type_oid(type_oid: Int) -> Bool {
+    type_oid == pg_oid_int4_range()
+        || type_oid == pg_oid_int8_range()
+        || type_oid == pg_oid_num_range()
+        || type_oid == pg_oid_ts_range()
+        || type_oid == pg_oid_tstz_range()
+        || type_oid == pg_oid_date_range()
+        || type_oid == pg_oid_int4_multirange()
+        || type_oid == pg_oid_int8_multirange()
+        || type_oid == pg_oid_num_multirange()
+        || type_oid == pg_oid_ts_multirange()
+        || type_oid == pg_oid_tstz_multirange()
+        || type_oid == pg_oid_date_multirange()
+}
+
+pub fn pg_is_geometry_type_oid(type_oid: Int) -> Bool {
+    type_oid == pg_oid_point()
+        || type_oid == pg_oid_line()
+        || type_oid == pg_oid_lseg()
+        || type_oid == pg_oid_box()
+        || type_oid == pg_oid_path()
+        || type_oid == pg_oid_polygon()
+        || type_oid == pg_oid_circle()
+}
+
+pub fn pg_is_scalar_type_oid(type_oid: Int) -> Bool {
+    type_oid == pg_oid_bool()
+        || type_oid == pg_oid_bytea()
+        || type_oid == pg_oid_name()
+        || type_oid == pg_oid_int8()
+        || type_oid == pg_oid_int2()
+        || type_oid == pg_oid_int4()
+        || type_oid == pg_oid_regprocedure()
+        || type_oid == pg_oid_regclass()
+        || type_oid == pg_oid_regtype()
+        || type_oid == pg_oid_text()
+        || type_oid == pg_oid_oid()
+        || type_oid == pg_oid_float4()
+        || type_oid == pg_oid_float8()
+        || type_oid == pg_oid_numeric()
+        || type_oid == pg_oid_bpchar()
+        || type_oid == pg_oid_varchar()
+        || type_oid == pg_oid_json()
+        || type_oid == pg_oid_jsonb()
+        || type_oid == pg_oid_uuid()
+        || type_oid == pg_oid_date()
+        || type_oid == pg_oid_time()
+        || type_oid == pg_oid_timetz()
+        || type_oid == pg_oid_interval()
+        || type_oid == pg_oid_timestamp()
+        || type_oid == pg_oid_timestamptz()
+        || type_oid == pg_oid_inet()
+        || type_oid == pg_oid_cidr()
+        || type_oid == pg_oid_macaddr()
+        || type_oid == pg_oid_bit()
+        || type_oid == pg_oid_varbit()
+        || type_oid == pg_oid_xml()
+        || type_oid == pg_oid_money()
+        || type_oid == pg_oid_tsvector()
+        || type_oid == pg_oid_tsquery()
+        || type_oid == pg_oid_regnamespace()
+        || type_oid == pg_oid_regrole()
+}
+
+pub fn pg_oid_codec_family(type_oid: Int) -> PgOidCodecFamily {
+    if pg_is_array_type_oid(type_oid) {
+        OidCodecArray()
+    } else if pg_is_range_type_oid(type_oid) {
+        OidCodecRange()
+    } else if pg_is_geometry_type_oid(type_oid) {
+        OidCodecGeometry()
+    } else if pg_is_scalar_type_oid(type_oid) {
+        OidCodecScalar()
+    } else {
+        OidCodecUnknown()
+    }
+}
+
+pub fn pg_is_builtin_type_oid(type_oid: Int) -> Bool {
+    match pg_oid_codec_family(type_oid) {
+        OidCodecUnknown() => false,
+        _ => true,
+    }
+}
+
+pub fn pg_can_decode_builtin_by_oid_and_format(type_oid: Int, format_code: Int) -> Bool {
+    if pg_is_text_format(format_code) {
+        match pg_oid_codec_family(type_oid) {
+            OidCodecScalar() => true,
+            OidCodecArray() => true,
+            OidCodecRange() => true,
+            OidCodecGeometry() => true,
+            _ => false,
+        }
+    } else if pg_is_binary_format(format_code) {
+        type_oid == pg_oid_bool()
+            || type_oid == pg_oid_regtype()
+            || type_oid == pg_oid_int4()
+            || type_oid == pg_oid_bool_array()
+            || type_oid == pg_oid_bytea_array()
+            || type_oid == pg_oid_int2_array()
+            || type_oid == pg_oid_text_array()
+            || type_oid == pg_oid_int4_array()
+            || type_oid == pg_oid_int8_array()
+            || type_oid == pg_oid_float4_array()
+            || type_oid == pg_oid_float8_array()
+            || type_oid == pg_oid_inet_array()
+            || type_oid == pg_oid_date_array()
+            || type_oid == pg_oid_timestamptz_array()
+            || type_oid == pg_oid_numeric_array()
+            || type_oid == pg_oid_uuid_array()
+            || type_oid == pg_oid_timestamp_array()
+            || type_oid == pg_oid_jsonb_array()
+            || type_oid == pg_oid_date()
+            || type_oid == pg_oid_time()
+            || type_oid == pg_oid_timetz()
+            || type_oid == pg_oid_inet()
+            || type_oid == pg_oid_cidr()
+            || type_oid == pg_oid_macaddr()
+            || type_oid == pg_oid_json()
+            || type_oid == pg_oid_jsonb()
+            || type_oid == pg_oid_bytea()
+            || type_oid == pg_oid_numeric()
+            || type_oid == pg_oid_timestamp()
+            || type_oid == pg_oid_timestamptz()
+            || type_oid == pg_oid_uuid()
+            || type_oid == pg_oid_int4_range()
+            || type_oid == pg_oid_int8_range()
+            || type_oid == pg_oid_num_range()
+            || type_oid == pg_oid_ts_range()
+            || type_oid == pg_oid_tstz_range()
+            || type_oid == pg_oid_date_range()
+            || type_oid == pg_oid_int4_multirange()
+            || type_oid == pg_oid_int8_multirange()
+            || type_oid == pg_oid_num_multirange()
+            || type_oid == pg_oid_ts_multirange()
+            || type_oid == pg_oid_tstz_multirange()
+            || type_oid == pg_oid_date_multirange()
+            || type_oid == pg_oid_point()
+            || type_oid == pg_oid_line()
+            || type_oid == pg_oid_lseg()
+            || type_oid == pg_oid_box()
+            || type_oid == pg_oid_path()
+            || type_oid == pg_oid_polygon()
+            || type_oid == pg_oid_circle()
+    } else {
+        false
+    }
+}
+
+pub fn pg_default_type_oid_for_param(param: PgParam) -> Int {
+    match param {
+        DbNull() => 0,
+        ParamBool(_) => pg_oid_bool(),
+        ParamInt(_) => pg_oid_int4(),
+        ParamFloat(_) => pg_oid_float8(),
+        ParamNumeric(_) => pg_oid_numeric(),
+        ParamText(_) => pg_oid_text(),
+        ParamBytes(_) => pg_oid_bytea(),
+        ParamJson(_) => pg_oid_json(),
+        ParamJsonb(_) => pg_oid_jsonb(),
+        ParamUuid(_) => pg_oid_uuid(),
+        ParamDate(_) => pg_oid_date(),
+        ParamTime(_) => pg_oid_time(),
+        ParamTimetz(_) => pg_oid_timetz(),
+        ParamInterval(_) => pg_oid_interval(),
+        ParamTimestamp(_) => pg_oid_timestamp(),
+        ParamTimestamptz(_) => pg_oid_timestamptz(),
+        ParamInet(_) => pg_oid_inet(),
+        ParamCidr(_) => pg_oid_cidr(),
+        ParamMacaddr(_) => pg_oid_macaddr(),
+        ParamBit(_) => pg_oid_bit(),
+        ParamVarbit(_) => pg_oid_varbit(),
+        ParamXml(_) => pg_oid_xml(),
+        ParamMoney(_) => pg_oid_money(),
+        ParamTsvector(_) => pg_oid_tsvector(),
+        ParamTsquery(_) => pg_oid_tsquery(),
+        ParamInt4Range(_) => pg_oid_int4_range(),
+        ParamInt8Range(_) => pg_oid_int8_range(),
+        ParamNumRange(_) => pg_oid_num_range(),
+        ParamTsRange(_) => pg_oid_ts_range(),
+        ParamTstzRange(_) => pg_oid_tstz_range(),
+        ParamDateRange(_) => pg_oid_date_range(),
+        ParamInt4MultiRange(_) => pg_oid_int4_multirange(),
+        ParamInt8MultiRange(_) => pg_oid_int8_multirange(),
+        ParamNumMultiRange(_) => pg_oid_num_multirange(),
+        ParamTsMultiRange(_) => pg_oid_ts_multirange(),
+        ParamTstzMultiRange(_) => pg_oid_tstz_multirange(),
+        ParamDateMultiRange(_) => pg_oid_date_multirange(),
+        ParamPoint(_) => pg_oid_point(),
+        ParamLine(_) => pg_oid_line(),
+        ParamLseg(_) => pg_oid_lseg(),
+        ParamBox(_) => pg_oid_box(),
+        ParamPath(_) => pg_oid_path(),
+        ParamPolygon(_) => pg_oid_polygon(),
+        ParamCircle(_) => pg_oid_circle(),
+        ParamBoolArray(_) => pg_oid_bool_array(),
+        ParamInt2Array(_) => pg_oid_int2_array(),
+        ParamInt8Array(_) => pg_oid_int8_array(),
+        ParamFloat4Array(_) => pg_oid_float4_array(),
+        ParamFloat8Array(_) => pg_oid_float8_array(),
+        ParamNumericArray(_) => pg_oid_numeric_array(),
+        ParamByteaArray(_) => pg_oid_bytea_array(),
+        ParamDateArray(_) => pg_oid_date_array(),
+        ParamTimestamptzArray(_) => pg_oid_timestamptz_array(),
+        ParamInetArray(_) => pg_oid_inet_array(),
+        ParamTextArray(_) => pg_oid_text_array(),
+        ParamIntArray(_) => pg_oid_int4_array(),
+        ParamUuidArray(_) => pg_oid_uuid_array(),
+        ParamTimestampArray(_) => pg_oid_timestamp_array(),
+        ParamJsonbArray(_) => pg_oid_jsonb_array(),
+        ParamTextArray2D(_) => pg_oid_text_array(),
+        ParamIntArray2D(_) => pg_oid_int4_array(),
+        ParamEnum(_) => 0,
+        ParamDomain(_) => 0,
+        ParamComposite(_) => 0,
+        ParamExtension(_) => 0,
+    }
+}
+
+pub fn param_type_oids_with_hints(params: Vec[PgParam], explicit_type_hints: Vec[Int]) -> Vec[Int] {
+    let output_len = if params.len > explicit_type_hints.len {
+        params.len
+    } else {
+        explicit_type_hints.len
+    };
+
+    let mut merged: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    while i < output_len {
+        let explicit = match vec.get(explicit_type_hints, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        let inferred = match vec.get(params, i) {
+            Some(v) => pg_default_type_oid_for_param(v),
+            None => 0,
+        };
+        let oid = if explicit > 0 {
+            explicit
+        } else {
+            inferred
+        };
+        merged = vec.push(merged, oid);
+        i = i + 1;
+    };
+    merged
+}
+
+pub fn param_type_oids_for_params(params: Vec[PgParam]) -> Vec[Int] {
+    let explicit_type_hints: Vec[Int] = vec.new_vec();
+    param_type_oids_with_hints(params, explicit_type_hints)
+}
+
+fn types_concat2(a: String, b: String) -> String {
+    string.format("{0}{1}", vec.append(vec.vec_of(a), vec.vec_of(b)))
+}
+
+fn u8_to_int(value: UInt8) -> Int {
+    let mut out = 0;
+    let mut remaining = value;
+    while remaining > 0u8 {
+        remaining = remaining - 1u8;
+        out = out + 1;
+    };
+    out
+}
+
+fn int_to_u8(value: Int) -> Option[UInt8] {
+    if value < 0 || value > 255 {
+        None()
+    } else {
+        let mut out: UInt8 = 0;
+        let mut remaining = value;
+        while remaining > 0 {
+            out = out + 1;
+            remaining = remaining - 1;
+        };
+        Some(out)
+    }
+}
+
+fn bytes_to_int_values(data: Bytes) -> Vec[Int] {
+    let raw = bytes.to_byte_values(data);
+    let mut out: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    while i < raw.len {
+        let value = match vec.get(raw, i) {
+            Some(v) => u8_to_int(v),
+            None => 0,
+        };
+        out = vec.push(out, value);
+        i = i + 1;
+    };
+    out
+}
+
+fn bytes_from_int_values(values: Vec[Int]) -> Option[Bytes] {
+    let mut out: Vec[UInt8] = vec.new_vec();
+    let mut i = 0;
+    let mut failed = false;
+    while i < values.len && !failed {
+        let raw: Int = match vec.get(values, i) {
+            Some(v) => v,
+            None => -1,
+        };
+        let converted = int_to_u8(raw);
+        let converted_ok = match converted {
+            Some(_) => true,
+            None => false,
+        };
+        if converted_ok {
+            let byte = match converted {
+                Some(v) => v,
+                None => 0u8,
+            };
+            out = vec.push(out, byte);
+        } else {
+            failed = true;
+        };
+        i = i + 1;
+    };
+    if failed {
+        None()
+    } else {
+        match bytes.from_byte_values(out) {
+            Ok(v) => Some(v),
+            Err(_) => None(),
+        }
+    }
+}
+
+fn pg_quote_array_string(value: String) -> String {
+    let raw = bytes_to_int_values(bytes.from_string(value));
+    let mut out: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    while i < raw.len {
+        let b = match vec.get(raw, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        if b == 34 || b == 92 {
+            out = vec.push(out, 92);
+        } else {
+            out = out;
+        };
+        out = vec.push(out, b);
+        i = i + 1;
+    };
+
+    match bytes_from_int_values(out) {
+        Some(v) => string.format("\"{0}\"", vec.vec_of(bytes.to_string_lossy(v))),
+        None => string.format("\"{0}\"", vec.vec_of(value)),
+    }
+}
+
+fn empty_option_string_values() -> Vec[Option[String]] {
+    let null_value: Option[String] = None();
+    vec.slice(vec.vec_of(null_value), 0, 0)
+}
+
+fn empty_option_int_values() -> Vec[Option[Int]] {
+    let null_value: Option[Int] = None();
+    vec.slice(vec.vec_of(null_value), 0, 0)
+}
+
+pub fn empty_type_hints() -> Vec[PgTypeHint] {
+    let hints: Vec[PgTypeHint] = vec.new_vec();
+    hints
+}
+
+pub fn empty_extension_codecs() -> Vec[PgExtensionCodec] {
+    let codecs: Vec[PgExtensionCodec] = vec.new_vec();
+    codecs
+}
+
+struct PgRangeTokenPair {
+    lower: String,
+    upper: String,
+}
+
+fn types_string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn empty_pg_range() -> PgRange {
+    PgRange {
+        empty: true,
+        lower: Unbounded(),
+        upper: Unbounded(),
+    }
+}
+
+fn empty_pg_ranges() -> Vec[PgRange] {
+    let seed = empty_pg_range();
+    vec.slice(vec.vec_of(seed), 0, 0)
+}
+
+fn empty_pg_point() -> PgPoint {
+    PgPoint {
+        x: 0.0,
+        y: 0.0,
+    }
+}
+
+fn empty_pg_points() -> Vec[PgPoint] {
+    let seed = empty_pg_point();
+    vec.slice(vec.vec_of(seed), 0, 0)
+}
+
+fn pg_point_to_text(value: PgPoint) -> String {
+    let x = string.float_to_string(value.x);
+    let y = string.float_to_string(value.y);
+    types_concat2(
+        types_concat2(types_concat2(types_concat2("(", x), ","), y),
+        ")"
+    )
+}
+
+fn pg_line_to_text(value: PgLine) -> String {
+    let a = string.float_to_string(value.a);
+    let b = string.float_to_string(value.b);
+    let c = string.float_to_string(value.c);
+    types_concat2(
+        types_concat2(
+            types_concat2(
+                types_concat2(types_concat2(types_concat2("{", a), ","), b),
+                ","
+            ),
+            c
+        ),
+        "}"
+    )
+}
+
+fn pg_points_to_text(points: Vec[PgPoint]) -> String {
+    let mut out = "";
+    let mut i = 0;
+    while i < points.len {
+        if i > 0 {
+            out = types_concat2(out, ",");
+        } else {
+            out = out;
+        };
+        let point = match vec.get(points, i) {
+            Some(v) => v,
+            None => empty_pg_point(),
+        };
+        out = types_concat2(out, pg_point_to_text(point));
+        i = i + 1;
+    };
+    out
+}
+
+fn pg_lseg_to_text(value: PgLseg) -> String {
+    let inner = types_concat2(
+        types_concat2(pg_point_to_text(value.p1), ","),
+        pg_point_to_text(value.p2)
+    );
+    types_concat2(types_concat2("[", inner), "]")
+}
+
+fn pg_box_to_text(value: PgBox) -> String {
+    let inner = types_concat2(
+        types_concat2(pg_point_to_text(value.high), ","),
+        pg_point_to_text(value.low)
+    );
+    types_concat2(types_concat2("(", inner), ")")
+}
+
+fn pg_path_to_text(value: PgPath) -> String {
+    let inner = pg_points_to_text(value.points);
+    if value.closed {
+        types_concat2(types_concat2("(", inner), ")")
+    } else {
+        types_concat2(types_concat2("[", inner), "]")
+    }
+}
+
+fn pg_polygon_to_text(value: PgPolygon) -> String {
+    let inner = pg_points_to_text(value.points);
+    types_concat2(types_concat2("(", inner), ")")
+}
+
+fn pg_circle_to_text(value: PgCircle) -> String {
+    let center = pg_point_to_text(value.center);
+    let radius = string.float_to_string(value.radius);
+    types_concat2(
+        types_concat2(types_concat2(types_concat2("<", center), ","), radius),
+        ">"
+    )
+}
+
+fn pg_composite_should_quote_token(value: String) -> Bool {
+    string.contains(value, ",")
+        || string.contains(value, "\"")
+        || string.contains(value, "\\")
+        || string.contains(value, "(")
+        || string.contains(value, ")")
+        || string.contains(value, " ")
+}
+
+fn pg_composite_to_text(values: Vec[Option[String]]) -> String {
+    let mut out = "(";
+    let mut i = 0;
+    while i < values.len {
+        if i > 0 {
+            out = types_concat2(out, ",");
+        } else {
+            out = out;
+        };
+
+        let value: Option[String] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let token = match value {
+            Some(v) => if pg_composite_should_quote_token(v) {
+                pg_quote_array_string(v)
+            } else {
+                v
+            },
+            None => "",
+        };
+        out = types_concat2(out, token);
+        i = i + 1;
+    };
+    types_concat2(out, ")")
+}
+
+fn pg_range_bound_open(bound: PgRangeBound) -> String {
+    match bound {
+        Inclusive(_) => "[",
+        _ => "(",
+    }
+}
+
+fn pg_range_bound_close(bound: PgRangeBound) -> String {
+    match bound {
+        Inclusive(_) => "]",
+        _ => ")",
+    }
+}
+
+fn pg_range_should_quote_token(value: String) -> Bool {
+    string.contains(value, ",")
+        || string.contains(value, "\"")
+        || string.contains(value, "\\")
+        || string.contains(value, "{")
+        || string.contains(value, "}")
+        || string.contains(value, "[")
+        || string.contains(value, "]")
+        || string.contains(value, "(")
+        || string.contains(value, ")")
+        || string.contains(value, " ")
+}
+
+fn pg_range_token_to_text(bound: PgRangeBound) -> String {
+    match bound {
+        Unbounded() => "",
+        Inclusive(value) => if pg_range_should_quote_token(value) {
+            pg_quote_array_string(value)
+        } else {
+            value
+        },
+        Exclusive(value) => if pg_range_should_quote_token(value) {
+            pg_quote_array_string(value)
+        } else {
+            value
+        },
+    }
+}
+
+fn pg_range_to_text(value: PgRange) -> String {
+    if value.empty {
+        "empty"
+    } else {
+        let left = pg_range_bound_open(value.lower);
+        let right = pg_range_bound_close(value.upper);
+        let lower = pg_range_token_to_text(value.lower);
+        let upper = pg_range_token_to_text(value.upper);
+        types_concat2(
+            types_concat2(
+                types_concat2(types_concat2(left, lower), ","),
+                upper
+            ),
+            right
+        )
+    }
+}
+
+fn pg_multirange_to_text(values: Vec[PgRange]) -> String {
+    let mut out = "{";
+    let mut i = 0;
+    while i < values.len {
+        if i > 0 {
+            out = types_concat2(out, ",");
+        } else {
+            out = out;
+        };
+        let range = match vec.get(values, i) {
+            Some(v) => v,
+            None => empty_pg_range(),
+        };
+        out = types_concat2(out, pg_range_to_text(range));
+        i = i + 1;
+    };
+    types_concat2(out, "}")
+}
+
+fn parse_pg_range_split_tokens(body: String) -> Option[PgRangeTokenPair] {
+    let raw = bytes.to_byte_values(bytes.from_string(body));
+    let mut lower: Vec[Int] = vec.new_vec();
+    let mut upper: Vec[Int] = vec.new_vec();
+    let mut seen_sep = false;
+    let mut in_quotes = false;
+    let mut escaping = false;
+    let mut failed = false;
+    let mut i = 0;
+    while i < raw.len && !failed {
+        let b: Int = match vec.get(raw, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        if in_quotes {
+            if escaping {
+                if seen_sep {
+                    upper = vec.push(upper, b);
+                } else {
+                    lower = vec.push(lower, b);
+                };
+                escaping = false;
+            } else if b == 92 {
+                if seen_sep {
+                    upper = vec.push(upper, b);
+                } else {
+                    lower = vec.push(lower, b);
+                };
+                escaping = true;
+            } else if b == 34 {
+                if seen_sep {
+                    upper = vec.push(upper, b);
+                } else {
+                    lower = vec.push(lower, b);
+                };
+                in_quotes = false;
+            } else {
+                if seen_sep {
+                    upper = vec.push(upper, b);
+                } else {
+                    lower = vec.push(lower, b);
+                };
+            }
+        } else if b == 34 {
+            if seen_sep {
+                upper = vec.push(upper, b);
+            } else {
+                lower = vec.push(lower, b);
+            };
+            in_quotes = true;
+        } else if b == 44 {
+            if seen_sep {
+                failed = true;
+            } else {
+                seen_sep = true;
+            }
+        } else {
+            if seen_sep {
+                upper = vec.push(upper, b);
+            } else {
+                lower = vec.push(lower, b);
+            };
+        };
+        i = i + 1;
+    };
+    if failed || in_quotes || escaping || !seen_sep {
+        None()
+    } else {
+        Some(PgRangeTokenPair {
+            lower: bytes_vec_to_string(lower),
+            upper: bytes_vec_to_string(upper),
+        })
+    }
+}
+
+fn parse_pg_range_unquote_token(token: String) -> Option[String] {
+    let raw = bytes.to_byte_values(bytes.from_string(token));
+    if raw.len == 0 {
+        Some(token)
+    } else {
+        let first = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => 0,
+        };
+        let last = match vec.get(raw, raw.len - 1) {
+            Some(v) => v,
+            None => 0,
+        };
+        if first == 34 || last == 34 {
+            if raw.len < 2 || first != 34 || last != 34 {
+                None()
+            } else {
+                let mut out: Vec[Int] = vec.new_vec();
+                let mut escaping = false;
+                let mut failed = false;
+                let mut i = 1;
+                let end = raw.len - 1;
+                while i < end && !failed {
+                    let b: Int = match vec.get(raw, i) {
+                        Some(v) => v,
+                        None => 0,
+                    };
+                    if escaping {
+                        out = vec.push(out, b);
+                        escaping = false;
+                    } else if b == 92 {
+                        escaping = true;
+                    } else if b == 34 {
+                        failed = true;
+                    } else {
+                        out = vec.push(out, b);
+                    };
+                    i = i + 1;
+                };
+                if failed || escaping {
+                    None()
+                } else {
+                    Some(bytes_vec_to_string(out))
+                }
+            }
+        } else {
+            Some(token)
+        }
+    }
+}
+
+fn parse_pg_range_bound(token: String, inclusive: Bool) -> Option[PgRangeBound] {
+    if string.len(token) == 0 {
+        Some(Unbounded())
+    } else {
+        match parse_pg_range_unquote_token(token) {
+            Some(value) => if inclusive {
+                Some(Inclusive(value))
+            } else {
+                Some(Exclusive(value))
+            },
+            None => None(),
+        }
+    }
+}
+
+fn parse_pg_range(value: String) -> Option[PgRange] {
+    if types_string_equals(value, "empty") {
+        Some(empty_pg_range())
+    } else {
+        let raw = bytes_to_int_values(bytes.from_string(value));
+        if raw.len < 2 {
+            None()
+        } else {
+            let first = match vec.get(raw, 0) {
+                Some(v) => v,
+                None => 0,
+            };
+            let last = match vec.get(raw, raw.len - 1) {
+                Some(v) => v,
+                None => 0,
+            };
+            let delimiters_ok = (first == 91 || first == 40) && (last == 93 || last == 41);
+            if !delimiters_ok {
+                None()
+            } else {
+                let lower_inclusive = first == 91;
+                let upper_inclusive = last == 93;
+
+                let mut body_bytes: Vec[Int] = vec.new_vec();
+                let mut i = 1;
+                let end = raw.len - 1;
+                while i < end {
+                    let b = match vec.get(raw, i) {
+                        Some(v) => v,
+                        None => 0,
+                    };
+                    body_bytes = vec.push(body_bytes, b);
+                    i = i + 1;
+                };
+                let body = bytes_vec_to_string(body_bytes);
+                let tokens_raw = parse_pg_range_split_tokens(body);
+                let has_tokens = match tokens_raw {
+                    Some(_) => true,
+                    None => false,
+                };
+                if !has_tokens {
+                    None()
+                } else {
+                    let tokens = match tokens_raw {
+                        Some(v) => v,
+                        None => PgRangeTokenPair {
+                            lower: "",
+                            upper: "",
+                        },
+                    };
+                    let lower = parse_pg_range_bound(tokens.lower, lower_inclusive);
+                    let upper = parse_pg_range_bound(tokens.upper, upper_inclusive);
+                    match lower {
+                        Some(lower_bound) => match upper {
+                            Some(upper_bound) => Some(PgRange {
+                                empty: false,
+                                lower: lower_bound,
+                                upper: upper_bound,
+                            }),
+                            None => None(),
+                        },
+                        None => None(),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn parse_pg_multirange(value: String) -> Option[Vec[PgRange]] {
+    let raw = bytes_to_int_values(bytes.from_string(value));
+    if raw.len < 2 {
+        None()
+    } else {
+        let first = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => 0,
+        };
+        let last = match vec.get(raw, raw.len - 1) {
+            Some(v) => v,
+            None => 0,
+        };
+        if first != 123 || last != 125 {
+            None()
+        } else if raw.len == 2 {
+            Some(empty_pg_ranges())
+        } else {
+            parse_pg_multirange_items(raw)
+        }
+    }
+}
+
+fn parse_pg_multirange_items(raw: Vec[Int]) -> Option[Vec[PgRange]] {
+    let mut out: Vec[PgRange] = vec.new_vec();
+    let mut failed = false;
+    let mut i = 1;
+    let last = raw.len - 1;
+    while i < last && !failed {
+        let mut skip = true;
+        while i < last && skip {
+            let c = match vec.get(raw, i) {
+                Some(v) => v,
+                None => 0,
+            };
+            if c == 44 || c == 32 || c == 9 || c == 10 || c == 13 {
+                i = i + 1;
+            } else {
+                skip = false;
+            }
+        };
+
+        if i >= last {
+            i = last;
+        } else {
+            let start = match vec.get(raw, i) {
+                Some(v) => v,
+                None => 0,
+            };
+            let mut token_bytes: Vec[Int] = vec.new_vec();
+            if start == 101 {
+                let mut j = i;
+                while j < last {
+                    let c = match vec.get(raw, j) {
+                        Some(v) => v,
+                        None => 0,
+                    };
+                    if c == 44 || c == 32 || c == 9 || c == 10 || c == 13 {
+                        break;
+                    } else {
+                        token_bytes = vec.push(token_bytes, c);
+                        j = j + 1;
+                    }
+                };
+                i = j;
+            } else if start == 91 || start == 40 {
+                let mut in_quotes = false;
+                let mut escaping = false;
+                let mut done = false;
+                while i < last && !failed && !done {
+                    let c = match vec.get(raw, i) {
+                        Some(v) => v,
+                        None => 0,
+                    };
+                    token_bytes = vec.push(token_bytes, c);
+                    if in_quotes {
+                        if escaping {
+                            escaping = false;
+                        } else if c == 92 {
+                            escaping = true;
+                        } else if c == 34 {
+                            in_quotes = false;
+                        } else {
+                            in_quotes = in_quotes;
+                        }
+                    } else if c == 34 {
+                        in_quotes = true;
+                    } else if c == 93 || c == 41 {
+                        done = true;
+                    } else {
+                        done = done;
+                    };
+                    i = i + 1;
+                };
+                if !done || in_quotes || escaping {
+                    failed = true;
+                } else {
+                    token_bytes = token_bytes;
+                }
+            } else {
+                failed = true;
+            };
+
+            if !failed {
+                let token = bytes_vec_to_string(token_bytes);
+                let parsed = parse_pg_range(token);
+                let parsed_ok = match parsed {
+                    Some(_) => true,
+                    None => false,
+                };
+                if parsed_ok {
+                    let range_value = match parsed {
+                        Some(v) => v,
+                        None => empty_pg_range(),
+                    };
+                    out = vec.push(out, range_value);
+                } else {
+                    failed = true;
+                };
+            } else {
+                out = out;
+            };
+
+            while i < last && !failed {
+                let ws = match vec.get(raw, i) {
+                    Some(v) => v,
+                    None => 0,
+                };
+                if ws == 32 || ws == 9 || ws == 10 || ws == 13 {
+                    i = i + 1;
+                } else {
+                    break;
+                }
+            };
+            if i < last && !failed {
+                let sep = match vec.get(raw, i) {
+                    Some(v) => v,
+                    None => 0,
+                };
+                if sep == 44 {
+                    i = i + 1;
+                } else {
+                    failed = true;
+                }
+            } else {
+                i = i;
+            }
+        }
+    };
+    if failed {
+        None()
+    } else {
+        Some(out)
+    }
+}
+
+fn strip_outer_delimiters(value: String, open: Int, close: Int) -> Option[String] {
+    let trimmed = string.trim(value);
+    let raw = bytes.to_byte_values(bytes.from_string(trimmed));
+    if raw.len < 2 {
+        None()
+    } else {
+        let first = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => 0,
+        };
+        let last = match vec.get(raw, raw.len - 1) {
+            Some(v) => v,
+            None => 0,
+        };
+        if first != open || last != close {
+            None()
+        } else {
+            let mut body: Vec[Int] = vec.new_vec();
+            let mut i = 1;
+            let end = raw.len - 1;
+            while i < end {
+                let b: Int = match vec.get(raw, i) {
+                    Some(v) => v,
+                    None => 0,
+                };
+                body = vec.push(body, b);
+                i = i + 1;
+            };
+            Some(string.trim(bytes_vec_to_string(body)))
+        }
+    }
+}
+
+fn split_top_level_commas(value: String) -> Option[Vec[String]] {
+    let raw = bytes_to_int_values(bytes.from_string(value));
+    let mut tokens: Vec[String] = vec.new_vec();
+    let mut token_bytes: Vec[Int] = vec.new_vec();
+    let mut depth_paren = 0;
+    let mut depth_square = 0;
+    let mut depth_curly = 0;
+    let mut depth_angle = 0;
+    let mut failed = false;
+    let mut i = 0;
+    while i < raw.len && !failed {
+        let b = match vec.get(raw, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        if b == 44 && depth_paren == 0 && depth_square == 0 && depth_curly == 0 && depth_angle == 0 {
+            let token_text = string.trim(bytes_vec_to_string(token_bytes));
+            if string.len(token_text) == 0 {
+                failed = true;
+            } else {
+                tokens = vec.push(tokens, token_text);
+                token_bytes = vec.new_vec();
+            }
+        } else {
+            if b == 40 {
+                depth_paren = depth_paren + 1;
+            } else if b == 41 {
+                depth_paren = depth_paren - 1;
+                if depth_paren < 0 {
+                    failed = true;
+                } else {
+                    failed = failed;
+                }
+            } else if b == 91 {
+                depth_square = depth_square + 1;
+            } else if b == 93 {
+                depth_square = depth_square - 1;
+                if depth_square < 0 {
+                    failed = true;
+                } else {
+                    failed = failed;
+                }
+            } else if b == 123 {
+                depth_curly = depth_curly + 1;
+            } else if b == 125 {
+                depth_curly = depth_curly - 1;
+                if depth_curly < 0 {
+                    failed = true;
+                } else {
+                    failed = failed;
+                }
+            } else if b == 60 {
+                depth_angle = depth_angle + 1;
+            } else if b == 62 {
+                depth_angle = depth_angle - 1;
+                if depth_angle < 0 {
+                    failed = true;
+                } else {
+                    failed = failed;
+                }
+            } else {
+                depth_paren = depth_paren;
+            };
+            token_bytes = vec.push(token_bytes, b);
+        };
+        i = i + 1;
+    };
+
+    if !failed && (depth_paren != 0 || depth_square != 0 || depth_curly != 0 || depth_angle != 0) {
+        failed = true;
+    } else {
+        failed = failed;
+    };
+
+    if !failed {
+        let token_text = string.trim(bytes_vec_to_string(token_bytes));
+        if string.len(token_text) == 0 {
+            failed = true;
+        } else {
+            tokens = vec.push(tokens, token_text);
+        }
+    } else {
+        tokens = tokens;
+    };
+
+    if failed {
+        None()
+    } else {
+        Some(tokens)
+    }
+}
+
+fn parse_pg_float_token(token: String) -> Option[Float] {
+    match string.parse_float(string.trim(token)) {
+        Ok(v) => Some(v),
+        Err(_) => None(),
+    }
+}
+
+fn parse_pg_point(value: String) -> Option[PgPoint] {
+    let body = strip_outer_delimiters(value, 40, 41);
+    let has_body = match body {
+        Some(_) => true,
+        None => false,
+    };
+    if !has_body {
+        None()
+    } else {
+        let raw_body = match body {
+            Some(v) => v,
+            None => "",
+        };
+        let parts_opt = split_top_level_commas(raw_body);
+        let has_parts = match parts_opt {
+            Some(_) => true,
+            None => false,
+        };
+        if !has_parts {
+            None()
+        } else {
+            let empty_parts: Vec[String] = vec.new_vec();
+            let parts = match parts_opt {
+                Some(v) => v,
+                None => empty_parts,
+            };
+            if parts.len != 2 {
+                None()
+            } else {
+                let x_text = match vec.get(parts, 0) {
+                    Some(v) => v,
+                    None => "",
+                };
+                let y_text = match vec.get(parts, 1) {
+                    Some(v) => v,
+                    None => "",
+                };
+                let x = parse_pg_float_token(x_text);
+                let y = parse_pg_float_token(y_text);
+                match x {
+                    Some(xv) => match y {
+                        Some(yv) => Some(PgPoint { x: xv, y: yv }),
+                        None => None(),
+                    },
+                    None => None(),
+                }
+            }
+        }
+    }
+}
+
+fn parse_pg_point_list(value: String) -> Option[Vec[PgPoint]] {
+    let trimmed = string.trim(value);
+    if string.len(trimmed) == 0 {
+        Some(empty_pg_points())
+    } else {
+        let tokens_opt = split_top_level_commas(trimmed);
+        match tokens_opt {
+            None => None(),
+            Some(tokens) => parse_pg_point_list_tokens(tokens),
+        }
+    }
+}
+
+fn parse_pg_point_list_tokens(tokens: Vec[String]) -> Option[Vec[PgPoint]] {
+    let mut out: Vec[PgPoint] = vec.new_vec();
+    let mut failed = false;
+    let mut i = 0;
+    while i < tokens.len && !failed {
+        let token = match vec.get(tokens, i) {
+            Some(v) => v,
+            None => "",
+        };
+        let parsed = parse_pg_point(token);
+        let parsed_ok = match parsed {
+            Some(_) => true,
+            None => false,
+        };
+        if parsed_ok {
+            let point = match parsed {
+                Some(v) => v,
+                None => empty_pg_point(),
+            };
+            out = vec.push(out, point);
+        } else {
+            failed = true;
+        };
+        i = i + 1;
+    };
+    if failed {
+        None()
+    } else {
+        Some(out)
+    }
+}
+
+fn parse_pg_line(value: String) -> Option[PgLine] {
+    let body = strip_outer_delimiters(value, 123, 125);
+    let has_body = match body {
+        Some(_) => true,
+        None => false,
+    };
+    if !has_body {
+        None()
+    } else {
+        let raw_body = match body {
+            Some(v) => v,
+            None => "",
+        };
+        let parts_opt = split_top_level_commas(raw_body);
+        let has_parts = match parts_opt {
+            Some(_) => true,
+            None => false,
+        };
+        if !has_parts {
+            None()
+        } else {
+            let empty_parts: Vec[String] = vec.new_vec();
+            let parts = match parts_opt {
+                Some(v) => v,
+                None => empty_parts,
+            };
+            if parts.len != 3 {
+                None()
+            } else {
+                let a_text = match vec.get(parts, 0) {
+                    Some(v) => v,
+                    None => "",
+                };
+                let b_text = match vec.get(parts, 1) {
+                    Some(v) => v,
+                    None => "",
+                };
+                let c_text = match vec.get(parts, 2) {
+                    Some(v) => v,
+                    None => "",
+                };
+                let a = parse_pg_float_token(a_text);
+                let b = parse_pg_float_token(b_text);
+                let c = parse_pg_float_token(c_text);
+                match a {
+                    Some(av) => match b {
+                        Some(bv) => match c {
+                            Some(cv) => Some(PgLine { a: av, b: bv, c: cv }),
+                            None => None(),
+                        },
+                        None => None(),
+                    },
+                    None => None(),
+                }
+            }
+        }
+    }
+}
+
+fn parse_pg_lseg(value: String) -> Option[PgLseg] {
+    let body = match strip_outer_delimiters(value, 91, 93) {
+        Some(v) => Some(v),
+        None => strip_outer_delimiters(value, 40, 41),
+    };
+    let has_body = match body {
+        Some(_) => true,
+        None => false,
+    };
+    if !has_body {
+        None()
+    } else {
+        let raw_body = match body {
+            Some(v) => v,
+            None => "",
+        };
+        let points_opt = parse_pg_point_list(raw_body);
+        let has_points = match points_opt {
+            Some(_) => true,
+            None => false,
+        };
+        if !has_points {
+            None()
+        } else {
+            let points = match points_opt {
+                Some(v) => v,
+                None => empty_pg_points(),
+            };
+            if points.len != 2 {
+                None()
+            } else {
+                let p1 = match vec.get(points, 0) {
+                    Some(v) => v,
+                    None => empty_pg_point(),
+                };
+                let p2 = match vec.get(points, 1) {
+                    Some(v) => v,
+                    None => empty_pg_point(),
+                };
+                Some(PgLseg {
+                    p1: p1,
+                    p2: p2,
+                })
+            }
+        }
+    }
+}
+
+fn parse_pg_box(value: String) -> Option[PgBox] {
+    let trimmed = string.trim(value);
+    let normalized = if string.starts_with(trimmed, "((") && string.ends_with(trimmed, "))") {
+        match strip_outer_delimiters(trimmed, 40, 41) {
+            Some(inner) => inner,
+            None => trimmed,
+        }
+    } else {
+        trimmed
+    };
+
+    let points_opt = parse_pg_point_list(normalized);
+    let has_points = match points_opt {
+        Some(_) => true,
+        None => false,
+    };
+    if !has_points {
+        None()
+    } else {
+        let values = match points_opt {
+            Some(v) => v,
+            None => empty_pg_points(),
+        };
+        if values.len != 2 {
+            None()
+        } else {
+            let high = match vec.get(values, 0) {
+                Some(v) => v,
+                None => empty_pg_point(),
+            };
+            let low = match vec.get(values, 1) {
+                Some(v) => v,
+                None => empty_pg_point(),
+            };
+            Some(PgBox {
+                high: high,
+                low: low,
+            })
+        }
+    }
+}
+
+fn parse_pg_path(value: String) -> Option[PgPath] {
+    let trimmed = string.trim(value);
+    let raw = bytes.to_byte_values(bytes.from_string(trimmed));
+    if raw.len < 2 {
+        None()
+    } else {
+        let first = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => 0,
+        };
+        let last = match vec.get(raw, raw.len - 1) {
+            Some(v) => v,
+            None => 0,
+        };
+        if first == 91 && last == 93 {
+            let inner = strip_outer_delimiters(trimmed, 91, 93);
+            match inner {
+                Some(body) => match parse_pg_point_list(body) {
+                    Some(points) => Some(PgPath {
+                        closed: false,
+                        points: points,
+                    }),
+                    None => None(),
+                },
+                None => None(),
+            }
+        } else if first == 40 && last == 41 {
+            let inner = strip_outer_delimiters(trimmed, 40, 41);
+            match inner {
+                Some(body) => match parse_pg_point_list(body) {
+                    Some(points) => Some(PgPath {
+                        closed: true,
+                        points: points,
+                    }),
+                    None => None(),
+                },
+                None => None(),
+            }
+        } else {
+            None()
+        }
+    }
+}
+
+fn parse_pg_polygon(value: String) -> Option[PgPolygon] {
+    let inner = strip_outer_delimiters(value, 40, 41);
+    match inner {
+        None => None(),
+        Some(body) => match parse_pg_point_list(body) {
+            Some(points) => Some(PgPolygon {
+                points: points,
+            }),
+            None => None(),
+        },
+    }
+}
+
+fn parse_pg_circle(value: String) -> Option[PgCircle] {
+    let body = strip_outer_delimiters(value, 60, 62);
+    let has_body = match body {
+        Some(_) => true,
+        None => false,
+    };
+    if !has_body {
+        None()
+    } else {
+        let raw_body = match body {
+            Some(v) => v,
+            None => "",
+        };
+        let parts_opt = split_top_level_commas(raw_body);
+        let has_parts = match parts_opt {
+            Some(_) => true,
+            None => false,
+        };
+        if !has_parts {
+            None()
+        } else {
+            let empty_parts: Vec[String] = vec.new_vec();
+            let parts = match parts_opt {
+                Some(v) => v,
+                None => empty_parts,
+            };
+            if parts.len != 2 {
+                None()
+            } else {
+                let center_token = match vec.get(parts, 0) {
+                    Some(v) => v,
+                    None => "",
+                };
+                let radius_token = match vec.get(parts, 1) {
+                    Some(v) => v,
+                    None => "",
+                };
+                let center = parse_pg_point(center_token);
+                let radius = parse_pg_float_token(radius_token);
+                match center {
+                    Some(c) => match radius {
+                        Some(r) => Some(PgCircle {
+                            center: c,
+                            radius: r,
+                        }),
+                        None => None(),
+                    },
+                    None => None(),
+                }
+            }
+        }
+    }
+}
+
+fn push_pg_composite_token(
+    values: Vec[Option[String]],
+    token: Vec[Int],
+    token_quoted: Bool,
+    has_token: Bool
+) -> Vec[Option[String]] {
+    if !token_quoted && !has_token {
+        vec.push(values, None())
+    } else {
+        vec.push(values, Some(bytes_vec_to_string(token)))
+    }
+}
+
+fn parse_pg_composite(value: String) -> Option[Vec[Option[String]]] {
+    let raw = bytes_to_int_values(bytes.from_string(value));
+    if raw.len < 2 {
+        None()
+    } else {
+        let first = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => 0,
+        };
+        let last = match vec.get(raw, raw.len - 1) {
+            Some(v) => v,
+            None => 0,
+        };
+        if first != 40 || last != 41 {
+            None()
+        } else if raw.len == 2 {
+            let empty: Vec[Option[String]] = vec.new_vec();
+            Some(empty)
+        } else {
+            let mut values: Vec[Option[String]] = vec.new_vec();
+            let mut token: Vec[Int] = vec.new_vec();
+            let mut in_quotes = false;
+            let mut escaping = false;
+            let mut token_quoted = false;
+            let mut has_token = false;
+            let mut failed = false;
+            let mut i = 1;
+            let last_index = raw.len - 1;
+
+            while i < last_index && !failed {
+                let b: Int = match vec.get(raw, i) {
+                    Some(v) => v,
+                    None => 0,
+                };
+                if in_quotes {
+                    if escaping {
+                        token = vec.push(token, b);
+                        escaping = false;
+                        has_token = true;
+                    } else if b == 92 {
+                        escaping = true;
+                    } else if b == 34 {
+                        in_quotes = false;
+                    } else {
+                        token = vec.push(token, b);
+                        has_token = true;
+                    }
+                } else if b == 34 {
+                    in_quotes = true;
+                    token_quoted = true;
+                } else if b == 44 {
+                    values = push_pg_composite_token(values, token, token_quoted, has_token);
+                    token = vec.new_vec();
+                    token_quoted = false;
+                    has_token = false;
+                    escaping = false;
+                } else {
+                    token = vec.push(token, b);
+                    has_token = true;
+                };
+                i = i + 1;
+            };
+
+            if failed || in_quotes || escaping {
+                None()
+            } else {
+                Some(push_pg_composite_token(values, token, token_quoted, has_token))
+            }
+        }
+    }
+}
+
+fn pg_string_array_param_to_text(values: Vec[Option[String]]) -> String {
+    let mut out = "{";
+    let mut i = 0;
+    while i < values.len {
+        if i > 0 {
+            out = types_concat2(out, ",");
+        } else {
+            out = out;
+        };
+
+        let value: Option[String] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let token = match value {
+            Some(v) => pg_quote_array_string(v),
+            None => "NULL",
+        };
+        out = types_concat2(out, token);
+        i = i + 1;
+    };
+    types_concat2(out, "}")
+}
+
+fn pg_int_array_param_to_text(values: Vec[Option[Int]]) -> String {
+    let mut out = "{";
+    let mut i = 0;
+    while i < values.len {
+        if i > 0 {
+            out = types_concat2(out, ",");
+        } else {
+            out = out;
+        };
+
+        let value: Option[Int] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let token = match value {
+            Some(v) => string.int_to_string(v),
+            None => "NULL",
+        };
+        out = types_concat2(out, token);
+        i = i + 1;
+    };
+    types_concat2(out, "}")
+}
+
+fn pg_bool_array_param_to_text(values: Vec[Option[Bool]]) -> String {
+    let mut out = "{";
+    let mut i = 0;
+    while i < values.len {
+        if i > 0 {
+            out = types_concat2(out, ",");
+        } else {
+            out = out;
+        };
+
+        let value: Option[Bool] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let token = match value {
+            Some(v) => if v { "true" } else { "false" },
+            None => "NULL",
+        };
+        out = types_concat2(out, token);
+        i = i + 1;
+    };
+    types_concat2(out, "}")
+}
+
+fn pg_float_array_param_to_text(values: Vec[Option[Float]]) -> String {
+    let mut out = "{";
+    let mut i = 0;
+    while i < values.len {
+        if i > 0 {
+            out = types_concat2(out, ",");
+        } else {
+            out = out;
+        };
+
+        let value: Option[Float] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let token = match value {
+            Some(v) => string.float_to_string(v),
+            None => "NULL",
+        };
+        out = types_concat2(out, token);
+        i = i + 1;
+    };
+    types_concat2(out, "}")
+}
+
+fn pg_bytes_array_param_to_text(values: Vec[Option[Bytes]]) -> String {
+    let mut out = "{";
+    let mut i = 0;
+    while i < values.len {
+        if i > 0 {
+            out = types_concat2(out, ",");
+        } else {
+            out = out;
+        };
+
+        let value: Option[Bytes] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let token = match value {
+            Some(v) => pg_quote_array_string(bytes.to_string_lossy(v)),
+            None => "NULL",
+        };
+        out = types_concat2(out, token);
+        i = i + 1;
+    };
+    types_concat2(out, "}")
+}
+
+fn pg_string_array_2d_param_to_text(values: Vec[Vec[Option[String]]]) -> String {
+    let mut out = "{";
+    let mut i = 0;
+    while i < values.len {
+        if i > 0 {
+            out = types_concat2(out, ",");
+        } else {
+            out = out;
+        };
+
+        let row: Vec[Option[String]] = match vec.get(values, i) {
+            Some(v) => v,
+            None => empty_option_string_values(),
+        };
+        out = types_concat2(out, pg_string_array_param_to_text(row));
+        i = i + 1;
+    };
+    types_concat2(out, "}")
+}
+
+fn pg_int_array_2d_param_to_text(values: Vec[Vec[Option[Int]]]) -> String {
+    let mut out = "{";
+    let mut i = 0;
+    while i < values.len {
+        if i > 0 {
+            out = types_concat2(out, ",");
+        } else {
+            out = out;
+        };
+
+        let row: Vec[Option[Int]] = match vec.get(values, i) {
+            Some(v) => v,
+            None => empty_option_int_values(),
+        };
+        out = types_concat2(out, pg_int_array_param_to_text(row));
+        i = i + 1;
+    };
+    types_concat2(out, "}")
+}
+
+fn bytes_vec_to_string(raw: Vec[Int]) -> String {
+    match bytes_from_int_values(raw) {
+        Some(data) => bytes.to_string_lossy(data),
+        None => "",
+    }
+}
+
+fn is_unquoted_null_token(token: String) -> Bool {
+    string.len(token) == 4 && string.contains(token, "NULL")
+}
+
+fn push_text_array_token(values: Vec[Option[String]], token: Vec[Int], token_quoted: Bool) -> Vec[Option[String]] {
+    let text = bytes_vec_to_string(token);
+    if !token_quoted && is_unquoted_null_token(text) {
+        vec.push(values, None())
+    } else {
+        vec.push(values, Some(text))
+    }
+}
+
+fn parse_pg_text_array_1d(value: String) -> Option[Vec[Option[String]]] {
+    let raw = bytes_to_int_values(bytes.from_string(value));
+    if raw.len < 2 {
+        None()
+    } else {
+        let first = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => 0,
+        };
+        let last = match vec.get(raw, raw.len - 1) {
+            Some(v) => v,
+            None => 0,
+        };
+        if first != 123 || last != 125 {
+            None()
+        } else if raw.len == 2 {
+            let empty: Vec[Option[String]] = vec.new_vec();
+            Some(empty)
+        } else {
+            parse_pg_text_array_1d_body(raw)
+        }
+    }
+}
+
+fn parse_pg_text_array_1d_body(raw: Vec[Int]) -> Option[Vec[Option[String]]] {
+    let mut values: Vec[Option[String]] = vec.new_vec();
+    let mut token: Vec[Int] = vec.new_vec();
+    let mut in_quotes = false;
+    let mut escaping = false;
+    let mut token_quoted = false;
+    let mut has_token = false;
+    let mut failed = false;
+    let mut i = 1;
+    let last_index = raw.len - 1;
+
+    while i < last_index && !failed {
+        let b = match vec.get(raw, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        if in_quotes {
+            if escaping {
+                token = vec.push(token, b);
+                escaping = false;
+                has_token = true;
+            } else if b == 92 {
+                escaping = true;
+            } else if b == 34 {
+                in_quotes = false;
+            } else {
+                token = vec.push(token, b);
+                has_token = true;
+            }
+        } else if b == 34 {
+            in_quotes = true;
+            token_quoted = true;
+        } else if b == 44 {
+            if !has_token && !token_quoted {
+                failed = true;
+            } else {
+                values = push_text_array_token(values, token, token_quoted);
+                token = vec.new_vec();
+                token_quoted = false;
+                has_token = false;
+                escaping = false;
+            }
+        } else if b == 32 || b == 9 || b == 10 || b == 13 {
+            if has_token || token_quoted {
+                token = vec.push(token, b);
+                has_token = true;
+            } else {
+                token = token;
+            }
+        } else {
+            token = vec.push(token, b);
+            has_token = true;
+        };
+        i = i + 1;
+    };
+
+    if failed || in_quotes || escaping || (!has_token && !token_quoted) {
+        None()
+    } else {
+        Some(push_text_array_token(values, token, token_quoted))
+    }
+}
+
+fn parse_pg_int_array_1d(value: String) -> Option[Vec[Option[Int]]] {
+    let parsed = parse_pg_text_array_1d(value);
+    match parsed {
+        None => None(),
+        Some(text_values) => parse_pg_int_array_1d_text_values(text_values),
+    }
+}
+
+fn parse_pg_int_array_1d_text_values(text_values: Vec[Option[String]]) -> Option[Vec[Option[Int]]] {
+    let mut out: Vec[Option[Int]] = vec.new_vec();
+    let mut failed = false;
+    let mut i = 0;
+    while i < text_values.len && !failed {
+        let value: Option[String] = match vec.get(text_values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if !has_value {
+            out = vec.push(out, None());
+        } else {
+            let text = match value {
+                Some(v) => v,
+                None => "",
+            };
+            let parsed = string.parse_int(text);
+            let parsed_ok = match parsed {
+                Ok(_) => true,
+                Err(_) => false,
+            };
+            if parsed_ok {
+                let number = match parsed {
+                    Ok(v) => v,
+                    Err(_) => 0,
+                };
+                out = vec.push(out, Some(number));
+            } else {
+                failed = true;
+            }
+        };
+        i = i + 1;
+    };
+    if failed {
+        None()
+    } else {
+        Some(out)
+    }
+}
+
+fn parse_pg_bool_array_1d(value: String) -> Option[Vec[Option[Bool]]] {
+    let parsed = parse_pg_text_array_1d(value);
+    match parsed {
+        None => None(),
+        Some(text_values) => parse_pg_bool_array_1d_text_values(text_values),
+    }
+}
+
+fn parse_pg_bool_array_1d_text_values(text_values: Vec[Option[String]]) -> Option[Vec[Option[Bool]]] {
+    let mut out: Vec[Option[Bool]] = vec.new_vec();
+    let mut failed = false;
+    let mut i = 0;
+    while i < text_values.len && !failed {
+        let value: Option[String] = match vec.get(text_values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if !has_value {
+            out = vec.push(out, None());
+        } else {
+            let text = match value {
+                Some(v) => v,
+                None => "",
+            };
+            let parsed = parse_pg_bool_token(text);
+            let parsed_ok = match parsed {
+                Some(_) => true,
+                None => false,
+            };
+            if parsed_ok {
+                let bool_value = match parsed {
+                    Some(v) => v,
+                    None => false,
+                };
+                out = vec.push(out, Some(bool_value));
+            } else {
+                failed = true;
+            }
+        };
+        i = i + 1;
+    };
+    if failed {
+        None()
+    } else {
+        Some(out)
+    }
+}
+
+fn parse_pg_float_array_1d(value: String) -> Option[Vec[Option[Float]]] {
+    let parsed = parse_pg_text_array_1d(value);
+    match parsed {
+        None => None(),
+        Some(text_values) => parse_pg_float_array_1d_text_values(text_values),
+    }
+}
+
+fn parse_pg_float_array_1d_text_values(text_values: Vec[Option[String]]) -> Option[Vec[Option[Float]]] {
+    let mut out: Vec[Option[Float]] = vec.new_vec();
+    let mut failed = false;
+    let mut i = 0;
+    while i < text_values.len && !failed {
+        let value: Option[String] = match vec.get(text_values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if !has_value {
+            out = vec.push(out, None());
+        } else {
+            let text = match value {
+                Some(v) => v,
+                None => "",
+            };
+            let parsed = parse_pg_float_token(text);
+            let parsed_ok = match parsed {
+                Some(_) => true,
+                None => false,
+            };
+            if parsed_ok {
+                let float_value = match parsed {
+                    Some(v) => v,
+                    None => 0.0,
+                };
+                out = vec.push(out, Some(float_value));
+            } else {
+                failed = true;
+            }
+        };
+        i = i + 1;
+    };
+    if failed {
+        None()
+    } else {
+        Some(out)
+    }
+}
+
+fn parse_pg_string_array_1d(value: String) -> Option[Vec[Option[String]]] {
+    parse_pg_text_array_1d(value)
+}
+
+fn parse_pg_bytea_array_1d(value: String) -> Option[Vec[Option[Bytes]]] {
+    let parsed = parse_pg_text_array_1d(value);
+    match parsed {
+        None => None(),
+        Some(text_values) => parse_pg_bytea_array_1d_text_values(text_values),
+    }
+}
+
+fn parse_pg_bytea_array_1d_text_values(text_values: Vec[Option[String]]) -> Option[Vec[Option[Bytes]]] {
+    let mut out: Vec[Option[Bytes]] = vec.new_vec();
+    let mut failed = false;
+    let mut i = 0;
+    while i < text_values.len && !failed {
+        let value: Option[String] = match vec.get(text_values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if !has_value {
+            out = vec.push(out, None());
+        } else {
+            let text = match value {
+                Some(v) => v,
+                None => "",
+            };
+            let parsed = parse_pg_bytea_text(text);
+            let parsed_ok = match parsed {
+                Some(_) => true,
+                None => false,
+            };
+            if parsed_ok {
+                let bytea_value = match parsed {
+                    Some(v) => v,
+                    None => bytes.empty(),
+                };
+                out = vec.push(out, Some(bytea_value));
+            } else {
+                failed = true;
+            }
+        };
+        i = i + 1;
+    };
+    if failed {
+        None()
+    } else {
+        Some(out)
+    }
+}
+
+fn parse_pg_array_rows_2d(value: String) -> Option[Vec[String]] {
+    let raw = bytes_to_int_values(bytes.from_string(value));
+    if raw.len < 2 {
+        None()
+    } else {
+        let first = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => 0,
+        };
+        let last = match vec.get(raw, raw.len - 1) {
+            Some(v) => v,
+            None => 0,
+        };
+        if first != 123 || last != 125 {
+            None()
+        } else if raw.len == 2 {
+            let empty: Vec[String] = vec.new_vec();
+            Some(empty)
+        } else {
+            parse_pg_array_rows_2d_body(raw)
+        }
+    }
+}
+
+fn parse_pg_array_rows_2d_body(raw: Vec[Int]) -> Option[Vec[String]] {
+    let mut rows: Vec[String] = vec.new_vec();
+    let mut row_bytes: Vec[Int] = vec.new_vec();
+    let mut depth = 0;
+    let mut in_quotes = false;
+    let mut escaping = false;
+    let mut failed = false;
+    let mut i = 1;
+    let last_index = raw.len - 1;
+
+    while i < last_index && !failed {
+        let b = match vec.get(raw, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        if depth == 0 {
+            if b == 44 || b == 32 || b == 9 || b == 10 || b == 13 {
+                rows = rows;
+            } else if b == 123 {
+                depth = 1;
+                let start: Vec[Int] = vec.new_vec();
+                row_bytes = vec.push(start, b);
+                in_quotes = false;
+                escaping = false;
+            } else {
+                failed = true;
+            }
+        } else {
+            row_bytes = vec.push(row_bytes, b);
+            if in_quotes {
+                if escaping {
+                    escaping = false;
+                } else if b == 92 {
+                    escaping = true;
+                } else if b == 34 {
+                    in_quotes = false;
+                } else {
+                    in_quotes = in_quotes;
+                }
+            } else if b == 34 {
+                in_quotes = true;
+            } else if b == 123 {
+                depth = depth + 1;
+            } else if b == 125 {
+                depth = depth - 1;
+                if depth == 0 {
+                    rows = vec.push(rows, bytes_vec_to_string(row_bytes));
+                    row_bytes = vec.new_vec();
+                } else {
+                    rows = rows;
+                }
+            } else {
+                rows = rows;
+            }
+        };
+        i = i + 1;
+    };
+
+    if failed || depth != 0 || in_quotes || escaping {
+        None()
+    } else {
+        Some(rows)
+    }
+}
+
+fn parse_pg_text_array_2d(value: String) -> Option[Vec[Vec[Option[String]]]] {
+    let rows = parse_pg_array_rows_2d(value);
+    match rows {
+        None => None(),
+        Some(text_rows) => parse_pg_text_array_2d_rows(text_rows),
+    }
+}
+
+fn parse_pg_text_array_2d_rows(text_rows: Vec[String]) -> Option[Vec[Vec[Option[String]]]] {
+    let seed_row: Vec[Option[String]] = vec.new_vec();
+    let mut out: Vec[Vec[Option[String]]] = vec.slice(vec.vec_of(seed_row), 0, 0);
+    let mut failed = false;
+    let mut i = 0;
+    while i < text_rows.len && !failed {
+        let row_text = match vec.get(text_rows, i) {
+            Some(v) => v,
+            None => "",
+        };
+        let parsed_ok = match parse_pg_text_array_1d(row_text) {
+            Some(_) => true,
+            None => false,
+        };
+        if parsed_ok {
+            let empty_values: Vec[Option[String]] = vec.new_vec();
+            let parsed_values = match parse_pg_text_array_1d(row_text) {
+                Some(v) => v,
+                None => empty_values,
+            };
+            out = vec.push(out, parsed_values);
+        } else {
+            failed = true;
+        };
+        i = i + 1;
+    };
+    if failed {
+        None()
+    } else {
+        Some(out)
+    }
+}
+
+fn parse_pg_int_array_2d(value: String) -> Option[Vec[Vec[Option[Int]]]] {
+    let rows = parse_pg_array_rows_2d(value);
+    match rows {
+        None => None(),
+        Some(text_rows) => parse_pg_int_array_2d_rows(text_rows),
+    }
+}
+
+fn parse_pg_int_array_2d_rows(text_rows: Vec[String]) -> Option[Vec[Vec[Option[Int]]]] {
+    let seed_row: Vec[Option[Int]] = vec.new_vec();
+    let mut out: Vec[Vec[Option[Int]]] = vec.slice(vec.vec_of(seed_row), 0, 0);
+    let mut failed = false;
+    let mut i = 0;
+    while i < text_rows.len && !failed {
+        let row_text = match vec.get(text_rows, i) {
+            Some(v) => v,
+            None => "",
+        };
+        let parsed_ok = match parse_pg_int_array_1d(row_text) {
+            Some(_) => true,
+            None => false,
+        };
+        if parsed_ok {
+            let empty_values: Vec[Option[Int]] = vec.new_vec();
+            let parsed_values = match parse_pg_int_array_1d(row_text) {
+                Some(v) => v,
+                None => empty_values,
+            };
+            out = vec.push(out, parsed_values);
+        } else {
+            failed = true;
+        };
+        i = i + 1;
+    };
+    if failed {
+        None()
+    } else {
+        Some(out)
+    }
+}
+
+fn parse_pg_bool_token(value: String) -> Option[Bool] {
+    let normalized = string.to_lower(string.trim(value));
+    if types_string_equals(normalized, "t")
+        || types_string_equals(normalized, "true")
+        || types_string_equals(normalized, "1")
+        || types_string_equals(normalized, "yes")
+        || types_string_equals(normalized, "on")
+    {
+        Some(true)
+    } else if types_string_equals(normalized, "f")
+        || types_string_equals(normalized, "false")
+        || types_string_equals(normalized, "0")
+        || types_string_equals(normalized, "no")
+        || types_string_equals(normalized, "off")
+    {
+        Some(false)
+    } else {
+        None()
+    }
+}
+
+fn parse_pg_int_token(value: String) -> Option[Int] {
+    match string.parse_int(string.trim(value)) {
+        Ok(v) => Some(v),
+        Err(_) => None(),
+    }
+}
+
+fn is_ascii_hex_digit(value: Int) -> Bool {
+    (value >= 48 && value <= 57) || (value >= 65 && value <= 70) || (value >= 97 && value <= 102)
+}
+
+fn ascii_hex_value(value: Int) -> Int {
+    if value >= 48 && value <= 57 {
+        value - 48
+    } else if value >= 65 && value <= 70 {
+        value - 55
+    } else if value >= 97 && value <= 102 {
+        value - 87
+    } else {
+        -1
+    }
+}
+
+fn parse_pg_bytea_hex_payload(hex_payload: String) -> Option[Bytes] {
+    let raw = bytes.to_byte_values(bytes.from_string(hex_payload));
+    if raw.len % 2 != 0 {
+        None()
+    } else {
+        let mut decoded: Vec[Int] = vec.new_vec();
+        let mut failed = false;
+        let mut i = 0;
+        while i < raw.len && !failed {
+            let hi_raw = match vec.get(raw, i) {
+                Some(v) => v,
+                None => -1,
+            };
+            let lo_raw = match vec.get(raw, i + 1) {
+                Some(v) => v,
+                None => -1,
+            };
+            let hi = ascii_hex_value(hi_raw);
+            let lo = ascii_hex_value(lo_raw);
+            if hi < 0 || lo < 0 {
+                failed = true;
+            } else {
+                decoded = vec.push(decoded, hi * 16 + lo);
+            };
+            i = i + 2;
+        };
+        if failed {
+            None()
+        } else {
+            match bytes_from_int_values(decoded) {
+                Some(v) => Some(v),
+                None => None(),
+            }
+        }
+    }
+}
+
+fn parse_pg_bytea_text(value: String) -> Option[Bytes] {
+    let trimmed = string.trim(value);
+    let raw = bytes.to_byte_values(bytes.from_string(trimmed));
+    if raw.len < 2 {
+        None()
+    } else {
+        let first = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => 0,
+        };
+        let second = match vec.get(raw, 1) {
+            Some(v) => v,
+            None => 0,
+        };
+        if first != 92 || (second != 120 && second != 88) {
+            None()
+        } else {
+            let mut hex_payload_raw: Vec[Int] = vec.new_vec();
+            let mut i = 2;
+            while i < raw.len {
+                let b = match vec.get(raw, i) {
+                    Some(v) => v,
+                    None => 0,
+                };
+                hex_payload_raw = vec.push(hex_payload_raw, b);
+                i = i + 1;
+            };
+            parse_pg_bytea_hex_payload(bytes_vec_to_string(hex_payload_raw))
+        }
+    }
+}
+
+fn parse_pg_uuid_text(value: String) -> Option[String] {
+    let trimmed = string.trim(value);
+    let raw = bytes.to_byte_values(bytes.from_string(trimmed));
+    if raw.len != 36 {
+        None()
+    } else {
+        let mut ok = true;
+        let mut i = 0;
+        while i < raw.len && ok {
+            let b: Int = match vec.get(raw, i) {
+                Some(v) => v,
+                None => 0,
+            };
+            let expects_dash = i == 8 || i == 13 || i == 18 || i == 23;
+            if expects_dash {
+                if b == 45 {
+                    ok = ok;
+                } else {
+                    ok = false;
+                }
+            } else if is_ascii_hex_digit(b) {
+                ok = ok;
+            } else {
+                ok = false;
+            };
+            i = i + 1;
+        };
+        if ok {
+            Some(trimmed)
+        } else {
+            None()
+        }
+    }
+}
+
+fn decode_scalar_text_by_oid(value: String, type_oid: Int) -> Option[PgScalarValue] {
+    if type_oid == pg_oid_bool() {
+        match parse_pg_bool_token(value) {
+            Some(v) => Some(Bool(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_bytea() {
+        match parse_pg_bytea_text(value) {
+            Some(v) => Some(Bytes(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_name() {
+        Some(Text(value))
+    } else if type_oid == pg_oid_int8() {
+        match parse_pg_int_token(value) {
+            Some(v) => Some(Int(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_int2() {
+        match parse_pg_int_token(value) {
+            Some(v) => Some(Int(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_int4() {
+        match parse_pg_int_token(value) {
+            Some(v) => Some(Int(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_regprocedure() {
+        Some(Text(value))
+    } else if type_oid == pg_oid_regclass() {
+        Some(Text(value))
+    } else if type_oid == pg_oid_regtype() {
+        Some(Text(value))
+    } else if type_oid == pg_oid_text() {
+        Some(Text(value))
+    } else if type_oid == pg_oid_oid() {
+        match parse_pg_int_token(value) {
+            Some(v) => Some(Int(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_float4() {
+        match parse_pg_float_token(value) {
+            Some(v) => Some(Float(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_float8() {
+        match parse_pg_float_token(value) {
+            Some(v) => Some(Float(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_bpchar() {
+        Some(Text(value))
+    } else if type_oid == pg_oid_varchar() {
+        Some(Text(value))
+    } else if type_oid == pg_oid_numeric() {
+        Some(Numeric(value))
+    } else if type_oid == pg_oid_json() {
+        Some(Json(value))
+    } else if type_oid == pg_oid_jsonb() {
+        Some(Jsonb(value))
+    } else if type_oid == pg_oid_uuid() {
+        match parse_pg_uuid_text(value) {
+            Some(v) => Some(Uuid(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_date() {
+        Some(Date(value))
+    } else if type_oid == pg_oid_time() {
+        Some(Time(value))
+    } else if type_oid == pg_oid_timetz() {
+        Some(Timetz(value))
+    } else if type_oid == pg_oid_interval() {
+        Some(Interval(value))
+    } else if type_oid == pg_oid_timestamp() {
+        Some(Timestamp(value))
+    } else if type_oid == pg_oid_timestamptz() {
+        Some(Timestamptz(value))
+    } else if type_oid == pg_oid_inet() {
+        Some(Inet(value))
+    } else if type_oid == pg_oid_cidr() {
+        Some(Cidr(value))
+    } else if type_oid == pg_oid_macaddr() {
+        Some(Macaddr(value))
+    } else if type_oid == pg_oid_bit() {
+        Some(Bit(value))
+    } else if type_oid == pg_oid_varbit() {
+        Some(Varbit(value))
+    } else if type_oid == pg_oid_xml() {
+        Some(Xml(value))
+    } else if type_oid == pg_oid_money() {
+        Some(Money(value))
+    } else if type_oid == pg_oid_tsvector() {
+        Some(Tsvector(value))
+    } else if type_oid == pg_oid_tsquery() {
+        Some(Tsquery(value))
+    } else if type_oid == pg_oid_regnamespace() {
+        Some(Text(value))
+    } else if type_oid == pg_oid_regrole() {
+        Some(Text(value))
+    } else {
+        None()
+    }
+}
+
+fn decode_array_text_by_oid(value: String, type_oid: Int) -> Option[PgScalarValue] {
+    if type_oid == pg_oid_bool_array() {
+        match parse_pg_bool_array_1d(value) {
+            Some(values) => Some(BoolArray(values)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_int2_array() {
+        if string.starts_with(value, "{{") {
+            match parse_pg_int_array_2d(value) {
+                Some(values) => Some(IntArray2D(values)),
+                None => None(),
+            }
+        } else {
+            match parse_pg_int_array_1d(value) {
+                Some(values) => Some(Int2Array(values)),
+                None => None(),
+            }
+        }
+    } else if type_oid == pg_oid_int8_array() {
+        if string.starts_with(value, "{{") {
+            match parse_pg_int_array_2d(value) {
+                Some(values) => Some(IntArray2D(values)),
+                None => None(),
+            }
+        } else {
+            match parse_pg_int_array_1d(value) {
+                Some(values) => Some(Int8Array(values)),
+                None => None(),
+            }
+        }
+    } else if type_oid == pg_oid_float4_array() {
+        match parse_pg_float_array_1d(value) {
+            Some(values) => Some(Float4Array(values)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_float8_array() {
+        match parse_pg_float_array_1d(value) {
+            Some(values) => Some(Float8Array(values)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_numeric_array() {
+        match parse_pg_string_array_1d(value) {
+            Some(values) => Some(NumericArray(values)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_bytea_array() {
+        match parse_pg_bytea_array_1d(value) {
+            Some(values) => Some(ByteaArray(values)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_date_array() {
+        match parse_pg_string_array_1d(value) {
+            Some(values) => Some(DateArray(values)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_timestamptz_array() {
+        match parse_pg_string_array_1d(value) {
+            Some(values) => Some(TimestamptzArray(values)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_inet_array() {
+        match parse_pg_string_array_1d(value) {
+            Some(values) => Some(InetArray(values)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_text_array() {
+        if string.starts_with(value, "{{") {
+            match parse_pg_text_array_2d(value) {
+                Some(values) => Some(TextArray2D(values)),
+                None => None(),
+            }
+        } else {
+            match parse_pg_text_array_1d(value) {
+                Some(values) => Some(TextArray(values)),
+                None => None(),
+            }
+        }
+    } else if type_oid == pg_oid_int4_array() {
+        if string.starts_with(value, "{{") {
+            match parse_pg_int_array_2d(value) {
+                Some(values) => Some(IntArray2D(values)),
+                None => None(),
+            }
+        } else {
+            match parse_pg_int_array_1d(value) {
+                Some(values) => Some(IntArray(values)),
+                None => None(),
+            }
+        }
+    } else if type_oid == pg_oid_uuid_array() {
+        match parse_pg_text_array_1d(value) {
+            Some(values) => Some(UuidArray(values)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_timestamp_array() {
+        match parse_pg_text_array_1d(value) {
+            Some(values) => Some(TimestampArray(values)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_jsonb_array() {
+        match parse_pg_text_array_1d(value) {
+            Some(values) => Some(JsonbArray(values)),
+            None => None(),
+        }
+    } else {
+        None()
+    }
+}
+
+fn decode_range_text_by_oid(value: String, type_oid: Int) -> Option[PgScalarValue] {
+    if type_oid == pg_oid_int4_range() {
+        match parse_pg_range(value) {
+            Some(v) => Some(Int4Range(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_int8_range() {
+        match parse_pg_range(value) {
+            Some(v) => Some(Int8Range(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_num_range() {
+        match parse_pg_range(value) {
+            Some(v) => Some(NumRange(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_ts_range() {
+        match parse_pg_range(value) {
+            Some(v) => Some(TsRange(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_tstz_range() {
+        match parse_pg_range(value) {
+            Some(v) => Some(TstzRange(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_date_range() {
+        match parse_pg_range(value) {
+            Some(v) => Some(DateRange(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_int4_multirange() {
+        match parse_pg_multirange(value) {
+            Some(v) => Some(Int4MultiRange(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_int8_multirange() {
+        match parse_pg_multirange(value) {
+            Some(v) => Some(Int8MultiRange(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_num_multirange() {
+        match parse_pg_multirange(value) {
+            Some(v) => Some(NumMultiRange(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_ts_multirange() {
+        match parse_pg_multirange(value) {
+            Some(v) => Some(TsMultiRange(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_tstz_multirange() {
+        match parse_pg_multirange(value) {
+            Some(v) => Some(TstzMultiRange(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_date_multirange() {
+        match parse_pg_multirange(value) {
+            Some(v) => Some(DateMultiRange(v)),
+            None => None(),
+        }
+    } else {
+        None()
+    }
+}
+
+fn decode_geometry_text_by_oid(value: String, type_oid: Int) -> Option[PgScalarValue] {
+    if type_oid == pg_oid_point() {
+        match parse_pg_point(value) {
+            Some(v) => Some(Point(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_line() {
+        match parse_pg_line(value) {
+            Some(v) => Some(Line(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_lseg() {
+        match parse_pg_lseg(value) {
+            Some(v) => Some(Lseg(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_box() {
+        match parse_pg_box(value) {
+            Some(v) => Some(Box(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_path() {
+        match parse_pg_path(value) {
+            Some(v) => Some(Path(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_polygon() {
+        match parse_pg_polygon(value) {
+            Some(v) => Some(Polygon(v)),
+            None => None(),
+        }
+    } else if type_oid == pg_oid_circle() {
+        match parse_pg_circle(value) {
+            Some(v) => Some(Circle(v)),
+            None => None(),
+        }
+    } else {
+        None()
+    }
+}
+
+fn decode_builtin_text_by_oid(value: String, type_oid: Int) -> Option[PgScalarValue] {
+    match pg_oid_codec_family(type_oid) {
+        OidCodecScalar() => decode_scalar_text_by_oid(value, type_oid),
+        OidCodecArray() => decode_array_text_by_oid(value, type_oid),
+        OidCodecRange() => decode_range_text_by_oid(value, type_oid),
+        OidCodecGeometry() => decode_geometry_text_by_oid(value, type_oid),
+        _ => None(),
+    }
+}
+
+fn decode_builtin_by_oid_and_format(value: String, type_oid: Int, format_code: Int) -> Option[PgScalarValue] {
+    if !pg_can_decode_builtin_by_oid_and_format(type_oid, format_code) {
+        None()
+    } else if pg_is_text_format(format_code) {
+        decode_builtin_text_by_oid(value, type_oid)
+    } else if pg_is_binary_format(format_code) {
+        decode_builtin_text_by_oid(value, type_oid)
+    } else {
+        None()
+    }
+}
+
+fn extension_codec_key_matches(codec: PgExtensionCodec, type_oid: Int, type_name: String) -> Bool {
+    let matches_oid = codec.type_oid > 0 && codec.type_oid == type_oid;
+    let codec_name = string.to_lower(string.trim(codec.type_name));
+    let target_name = string.to_lower(string.trim(type_name));
+    let matches_name = string.len(codec_name) > 0
+        && string.len(target_name) > 0
+        && types_string_equals(codec_name, target_name);
+    matches_oid || matches_name
+}
+
+fn find_extension_codec(codecs: Vec[PgExtensionCodec], type_oid: Int, type_name: String) -> Option[PgExtensionCodec] {
+    let mut found: Option[PgExtensionCodec] = None();
+    let mut i = 0;
+    while i < codecs.len {
+        let codec = match vec.get(codecs, i) {
+            Some(v) => v,
+            None => PgExtensionCodec {
+                codec_name: "",
+                type_oid: 0,
+                type_name: "",
+            },
+        };
+        if extension_codec_key_matches(codec, type_oid, type_name) {
+            found = Some(codec);
+            i = codecs.len;
+        } else {
+            i = i + 1;
+        };
+    };
+    found
+}
+
+fn upsert_extension_codec(codecs: Vec[PgExtensionCodec], codec: PgExtensionCodec) -> Vec[PgExtensionCodec] {
+    let mut out: Vec[PgExtensionCodec] = vec.new_vec();
+    let mut replaced = false;
+    let mut i = 0;
+    while i < codecs.len {
+        let current = match vec.get(codecs, i) {
+            Some(v) => v,
+            None => PgExtensionCodec {
+                codec_name: "",
+                type_oid: 0,
+                type_name: "",
+            },
+        };
+        if extension_codec_key_matches(current, codec.type_oid, codec.type_name) {
+            if !replaced {
+                out = vec.push(out, codec);
+                replaced = true;
+            } else {
+                out = out;
+            };
+        } else {
+            out = vec.push(out, current);
+        };
+        i = i + 1;
+    };
+    if replaced {
+        out
+    } else {
+        vec.push(out, codec)
+    }
+}
+
+pub fn register_extension_codec_by_oid(codecs: Vec[PgExtensionCodec], codec_name: String, type_oid: Int) -> Vec[PgExtensionCodec] {
+    if type_oid <= 0 {
+        codecs
+    } else {
+        upsert_extension_codec(codecs, PgExtensionCodec {
+            codec_name: codec_name,
+            type_oid: type_oid,
+            type_name: "",
+        })
+    }
+}
+
+pub fn register_extension_codec_by_name(codecs: Vec[PgExtensionCodec], codec_name: String, type_name: String) -> Vec[PgExtensionCodec] {
+    let normalized = string.to_lower(string.trim(type_name));
+    if string.len(normalized) == 0 {
+        codecs
+    } else {
+        upsert_extension_codec(codecs, PgExtensionCodec {
+            codec_name: codec_name,
+            type_oid: 0,
+            type_name: normalized,
+        })
+    }
+}
+
+fn find_type_hint(hints: Vec[PgTypeHint], type_oid: Int) -> Option[PgTypeHint] {
+    let mut found: Option[PgTypeHint] = None();
+    let mut i = 0;
+    while i < hints.len {
+        let hint = match vec.get(hints, i) {
+            Some(v) => v,
+            None => PgTypeHint {
+                oid: 0,
+                type_name: "",
+                kind: OtherType(),
+                domain_base_oid: 0,
+            },
+        };
+        if hint.oid == type_oid {
+            found = Some(hint);
+            i = hints.len;
+        } else {
+            i = i + 1;
+        };
+    };
+    found
+}
+
+fn decode_hint_text_by_oid(value: String, type_oid: Int, hints: Vec[PgTypeHint]) -> Option[PgScalarValue] {
+    let hint = find_type_hint(hints, type_oid);
+    match hint {
+        None => None(),
+        Some(type_hint) => match type_hint.kind {
+            EnumType() => Some(EnumValue(PgEnumValue {
+                type_oid: type_hint.oid,
+                type_name: type_hint.type_name,
+                label: value,
+            })),
+            DomainType() => Some(DomainValue(PgDomainValue {
+                type_oid: type_hint.oid,
+                type_name: type_hint.type_name,
+                domain_base_oid: type_hint.domain_base_oid,
+                text: value,
+            })),
+            CompositeType() => match parse_pg_composite(value) {
+                Some(fields) => Some(CompositeValue(PgCompositeValue {
+                    type_oid: type_hint.oid,
+                    type_name: type_hint.type_name,
+                    fields: fields,
+                })),
+                None => None(),
+            },
+            _ => None(),
+        },
+    }
+}
+
+fn decode_extension_text_by_oid(value: String, type_oid: Int, hints: Vec[PgTypeHint], codecs: Vec[PgExtensionCodec]) -> Option[PgScalarValue] {
+    let type_hint = find_type_hint(hints, type_oid);
+    let type_name = match type_hint {
+        Some(v) => v.type_name,
+        None => "",
+    };
+    match find_extension_codec(codecs, type_oid, type_name) {
+        Some(codec) => Some(ExtensionValue(PgExtensionValue {
+            codec_name: codec.codec_name,
+            type_oid: type_oid,
+            type_name: if string.len(type_name) > 0 { type_name } else { codec.type_name },
+            text: value,
+        })),
+        None => None(),
+    }
+}
+
+fn decode_cell_with_column_with_hints_and_codecs(cell: Option[String], column: PgColumn, hints: Vec[PgTypeHint], codecs: Vec[PgExtensionCodec]) -> PgValue {
+    match cell {
+        None => DbNull(),
+        Some(text) => if pg_is_text_format(column.format_code) {
+            match decode_builtin_by_oid_and_format(text, column.type_oid, column.format_code) {
+                Some(value) => Scalar(value),
+                None => match decode_hint_text_by_oid(text, column.type_oid, hints) {
+                    Some(value) => Scalar(value),
+                    None => match decode_extension_text_by_oid(text, column.type_oid, hints, codecs) {
+                        Some(value) => Scalar(value),
+                        None => Scalar(Text(text)),
+                    },
+                },
+            }
+        } else if pg_is_binary_format(column.format_code) {
+            match decode_builtin_by_oid_and_format(text, column.type_oid, column.format_code) {
+                Some(value) => Scalar(value),
+                None => Scalar(Text(text)),
+            }
+        } else {
+            Scalar(Text(text))
+        },
+    }
+}
+
+fn decode_cell_with_column_with_hints(cell: Option[String], column: PgColumn, hints: Vec[PgTypeHint]) -> PgValue {
+    decode_cell_with_column_with_hints_and_codecs(cell, column, hints, empty_extension_codecs())
+}
+
+fn decode_cell_with_column(cell: Option[String], column: PgColumn) -> PgValue {
+    decode_cell_with_column_with_hints(cell, column, empty_type_hints())
+}
+
+fn empty_column() -> PgColumn {
+    PgColumn {
+        name: "",
+        table_oid: 0,
+        attr_number: 0,
+        type_oid: 0,
+        type_size: 0,
+        type_modifier: 0,
+        format_code: 0,
+    }
+}
+
+pub struct PgBatchQueryOutcome[T] {
+    pub client: T,
+    pub results: Vec[PgResult],
+}
+
+pub struct PgPreparedStatement {
+    pub name: String,
+    pub parameter_type_oids: Vec[Int],
+    pub columns: Vec[PgColumn],
+}
+
+pub struct PgMessage {
+    pub tag: Int,
+    pub payload: Bytes,
+}
+
+pub fn empty_result() -> PgResult {
+    let cols: Vec[PgColumn] = vec.new_vec();
+    let rows: Vec[PgRow] = vec.new_vec();
+    PgResult {
+        command_tag: "",
+        affected_rows: 0,
+        columns: cols,
+        rows: rows,
+    }
+}
+
+pub fn empty_batch_results() -> Vec[PgResult] {
+    let values: Vec[PgResult] = vec.new_vec();
+    values
+}
+
+pub fn empty_batch_query_outcome[T](client: T) -> PgBatchQueryOutcome[T] {
+    PgBatchQueryOutcome {
+        client: client,
+        results: empty_batch_results(),
+    }
+}
+
+pub fn empty_typed_row() -> PgTypedRow {
+    let values: Vec[PgValue] = vec.new_vec();
+    PgTypedRow {
+        values: values,
+    }
+}
+
+pub fn empty_typed_result() -> PgTypedResult {
+    let cols: Vec[PgColumn] = vec.new_vec();
+    let rows: Vec[PgTypedRow] = vec.new_vec();
+    PgTypedResult {
+        command_tag: "",
+        affected_rows: 0,
+        columns: cols,
+        rows: rows,
+    }
+}
+
+pub fn value_from_text(cell: Option[String]) -> PgValue {
+    match cell {
+        Some(text) => Scalar(Text(text)),
+        None => DbNull(),
+    }
+}
+
+pub fn value_as_enum(value: PgValue) -> Option[PgEnumValue] {
+    match value {
+        Scalar(scalar) => match scalar {
+            EnumValue(v) => Some(v),
+            _ => None(),
+        },
+        _ => None(),
+    }
+}
+
+pub fn value_as_enum_label(value: PgValue) -> Option[String] {
+    match value_as_enum(value) {
+        Some(v) => Some(v.label),
+        None => None(),
+    }
+}
+
+pub fn value_as_domain(value: PgValue) -> Option[PgDomainValue] {
+    match value {
+        Scalar(scalar) => match scalar {
+            DomainValue(v) => Some(v),
+            _ => None(),
+        },
+        _ => None(),
+    }
+}
+
+pub fn value_as_domain_text(value: PgValue) -> Option[String] {
+    match value_as_domain(value) {
+        Some(v) => Some(v.text),
+        None => None(),
+    }
+}
+
+pub fn value_as_composite(value: PgValue) -> Option[PgCompositeValue] {
+    match value {
+        Scalar(scalar) => match scalar {
+            CompositeValue(v) => Some(v),
+            _ => None(),
+        },
+        _ => None(),
+    }
+}
+
+pub fn value_as_composite_fields(value: PgValue) -> Option[Vec[Option[String]]] {
+    match value_as_composite(value) {
+        Some(v) => Some(v.fields),
+        None => None(),
+    }
+}
+
+pub fn value_as_extension(value: PgValue) -> Option[PgExtensionValue] {
+    match value {
+        Scalar(scalar) => match scalar {
+            ExtensionValue(v) => Some(v),
+            _ => None(),
+        },
+        _ => None(),
+    }
+}
+
+pub fn value_as_extension_text(value: PgValue) -> Option[String] {
+    match value_as_extension(value) {
+        Some(v) => Some(v.text),
+        None => None(),
+    }
+}
+
+pub fn value_as_extension_codec_name(value: PgValue) -> Option[String] {
+    match value_as_extension(value) {
+        Some(v) => Some(v.codec_name),
+        None => None(),
+    }
+}
+
+fn scalar_to_param(value: PgScalarValue) -> PgParam {
+    match value {
+        Bool(v) => ParamBool(v),
+        Int(v) => ParamInt(v),
+        Float(v) => ParamFloat(v),
+        Numeric(v) => ParamNumeric(v),
+        Text(v) => ParamText(v),
+        Bytes(v) => ParamBytes(v),
+        Json(v) => ParamJson(v),
+        Jsonb(v) => ParamJsonb(v),
+        Uuid(v) => ParamUuid(v),
+        Date(v) => ParamDate(v),
+        Time(v) => ParamTime(v),
+        Timetz(v) => ParamTimetz(v),
+        Interval(v) => ParamInterval(v),
+        Timestamp(v) => ParamTimestamp(v),
+        Timestamptz(v) => ParamTimestamptz(v),
+        Inet(v) => ParamInet(v),
+        Cidr(v) => ParamCidr(v),
+        Macaddr(v) => ParamMacaddr(v),
+        Bit(v) => ParamBit(v),
+        Varbit(v) => ParamVarbit(v),
+        Xml(v) => ParamXml(v),
+        Money(v) => ParamMoney(v),
+        Tsvector(v) => ParamTsvector(v),
+        Tsquery(v) => ParamTsquery(v),
+        Int4Range(v) => ParamInt4Range(v),
+        Int8Range(v) => ParamInt8Range(v),
+        NumRange(v) => ParamNumRange(v),
+        TsRange(v) => ParamTsRange(v),
+        TstzRange(v) => ParamTstzRange(v),
+        DateRange(v) => ParamDateRange(v),
+        Int4MultiRange(v) => ParamInt4MultiRange(v),
+        Int8MultiRange(v) => ParamInt8MultiRange(v),
+        NumMultiRange(v) => ParamNumMultiRange(v),
+        TsMultiRange(v) => ParamTsMultiRange(v),
+        TstzMultiRange(v) => ParamTstzMultiRange(v),
+        DateMultiRange(v) => ParamDateMultiRange(v),
+        Point(v) => ParamPoint(v),
+        Line(v) => ParamLine(v),
+        Lseg(v) => ParamLseg(v),
+        Box(v) => ParamBox(v),
+        Path(v) => ParamPath(v),
+        Polygon(v) => ParamPolygon(v),
+        Circle(v) => ParamCircle(v),
+        EnumValue(v) => ParamEnum(v.label),
+        DomainValue(v) => ParamDomain(v.text),
+        CompositeValue(v) => ParamComposite(v.fields),
+        ExtensionValue(v) => ParamExtension(v.text),
+        BoolArray(v) => ParamBoolArray(v),
+        Int2Array(v) => ParamInt2Array(v),
+        Int8Array(v) => ParamInt8Array(v),
+        Float4Array(v) => ParamFloat4Array(v),
+        Float8Array(v) => ParamFloat8Array(v),
+        NumericArray(v) => ParamNumericArray(v),
+        ByteaArray(v) => ParamByteaArray(v),
+        DateArray(v) => ParamDateArray(v),
+        TimestamptzArray(v) => ParamTimestamptzArray(v),
+        InetArray(v) => ParamInetArray(v),
+        TextArray(v) => ParamTextArray(v),
+        IntArray(v) => ParamIntArray(v),
+        UuidArray(v) => ParamUuidArray(v),
+        TimestampArray(v) => ParamTimestampArray(v),
+        JsonbArray(v) => ParamJsonbArray(v),
+        TextArray2D(v) => ParamTextArray2D(v),
+        IntArray2D(v) => ParamIntArray2D(v),
+    }
+}
+
+pub fn value_to_text(value: PgValue) -> Option[String] {
+    match value {
+        Scalar(v) => param_to_text(scalar_to_param(v)),
+        _ => None(),
+    }
+}
+
+pub fn typed_row_to_row(row: PgTypedRow) -> PgRow {
+    let mut values: Vec[Option[String]] = vec.new_vec();
+    let fallback_value: PgValue = DbNull();
+    let mut i = 0;
+    while i < row.values.len {
+        let value = match vec.get(row.values, i) {
+            Some(v) => v,
+            None => fallback_value,
+        };
+        values = vec.push(values, value_to_text(value));
+        i = i + 1;
+    };
+    PgRow { values: values }
+}
+
+pub fn typed_result_to_result(result: PgTypedResult) -> PgResult {
+    let mut rows: Vec[PgRow] = vec.new_vec();
+    let mut i = 0;
+    while i < result.rows.len {
+        let row = match vec.get(result.rows, i) {
+            Some(v) => v,
+            None => empty_typed_row(),
+        };
+        rows = vec.push(rows, typed_row_to_row(row));
+        i = i + 1;
+    };
+    PgResult {
+        command_tag: result.command_tag,
+        affected_rows: result.affected_rows,
+        columns: result.columns,
+        rows: rows,
+    }
+}
+
+fn typed_index_out_of_bounds_error(kind: String, index: Int, length: Int) -> String {
+    types_concat2(
+        types_concat2(
+            types_concat2(
+                types_concat2(types_concat2(kind, " index out of bounds: "), string.int_to_string(index)),
+                " (len="
+            ),
+            string.int_to_string(length)
+        ),
+        ")"
+    )
+}
+
+fn typed_expected_type_error(expected: String, actual: String) -> String {
+    types_concat2(types_concat2(types_concat2("expected ", expected), ", got "), actual)
+}
+
+fn typed_scalar_type_name(value: PgScalarValue) -> String {
+    match value {
+        Bool(_) => "bool",
+        Int(_) => "int",
+        Float(_) => "float",
+        Numeric(_) => "numeric",
+        Text(_) => "text",
+        Bytes(_) => "bytes",
+        Json(_) => "json",
+        Jsonb(_) => "jsonb",
+        Uuid(_) => "uuid",
+        Date(_) => "date",
+        Time(_) => "time",
+        Timetz(_) => "timetz",
+        Interval(_) => "interval",
+        Timestamp(_) => "timestamp",
+        Timestamptz(_) => "timestamptz",
+        Inet(_) => "inet",
+        Cidr(_) => "cidr",
+        Macaddr(_) => "macaddr",
+        Bit(_) => "bit",
+        Varbit(_) => "varbit",
+        Xml(_) => "xml",
+        Money(_) => "money",
+        Tsvector(_) => "tsvector",
+        Tsquery(_) => "tsquery",
+        Int4Range(_) => "int4range",
+        Int8Range(_) => "int8range",
+        NumRange(_) => "numrange",
+        TsRange(_) => "tsrange",
+        TstzRange(_) => "tstzrange",
+        DateRange(_) => "daterange",
+        Int4MultiRange(_) => "int4multirange",
+        Int8MultiRange(_) => "int8multirange",
+        NumMultiRange(_) => "nummultirange",
+        TsMultiRange(_) => "tsmultirange",
+        TstzMultiRange(_) => "tstzmultirange",
+        DateMultiRange(_) => "datemultirange",
+        Point(_) => "point",
+        Line(_) => "line",
+        Lseg(_) => "lseg",
+        Box(_) => "box",
+        Path(_) => "path",
+        Polygon(_) => "polygon",
+        Circle(_) => "circle",
+        EnumValue(_) => "enum",
+        DomainValue(_) => "domain",
+        CompositeValue(_) => "composite",
+        ExtensionValue(_) => "extension",
+        BoolArray(_) => "bool[]",
+        Int2Array(_) => "int2[]",
+        Int8Array(_) => "int8[]",
+        Float4Array(_) => "float4[]",
+        Float8Array(_) => "float8[]",
+        NumericArray(_) => "numeric[]",
+        ByteaArray(_) => "bytea[]",
+        DateArray(_) => "date[]",
+        TimestamptzArray(_) => "timestamptz[]",
+        InetArray(_) => "inet[]",
+        TextArray(_) => "text[]",
+        IntArray(_) => "int[]",
+        UuidArray(_) => "uuid[]",
+        TimestampArray(_) => "timestamp[]",
+        JsonbArray(_) => "jsonb[]",
+        TextArray2D(_) => "text[][]",
+        IntArray2D(_) => "int[][]",
+    }
+}
+
+fn typed_row_scalar_at(row: PgTypedRow, column_index: Int) -> Result[PgScalarValue, String] {
+    let raw = typed_row_value_at(row, column_index);
+    match raw {
+        Ok(value) => match value {
+            DbNull() => Err("value is NULL"),
+            Scalar(scalar) => Ok(scalar),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_result_row_at(result: PgTypedResult, row_index: Int) -> Result[PgTypedRow, String] {
+    if row_index < 0 || row_index >= result.rows.len {
+        Err(typed_index_out_of_bounds_error("row", row_index, result.rows.len))
+    } else {
+        match vec.get(result.rows, row_index) {
+            Some(row) => Ok(row),
+            None => Err(typed_index_out_of_bounds_error("row", row_index, result.rows.len)),
+        }
+    }
+}
+
+pub fn typed_row_value_at(row: PgTypedRow, column_index: Int) -> Result[PgValue, String] {
+    if column_index < 0 || column_index >= row.values.len {
+        Err(typed_index_out_of_bounds_error("column", column_index, row.values.len))
+    } else {
+        match vec.get(row.values, column_index) {
+            Some(value) => Ok(value),
+            None => Err(typed_index_out_of_bounds_error("column", column_index, row.values.len)),
+        }
+    }
+}
+
+pub fn typed_row_get_bool(row: PgTypedRow, column_index: Int) -> Result[Bool, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Bool(value) => Ok(value),
+            other => Err(typed_expected_type_error("bool", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_int(row: PgTypedRow, column_index: Int) -> Result[Int, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Int(value) => Ok(value),
+            other => Err(typed_expected_type_error("int", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_float(row: PgTypedRow, column_index: Int) -> Result[Float, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Float(value) => Ok(value),
+            other => Err(typed_expected_type_error("float", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_numeric(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Numeric(value) => Ok(value),
+            other => Err(typed_expected_type_error("numeric", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_text(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Text(value) => Ok(value),
+            other => Err(typed_expected_type_error("text", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_bytes(row: PgTypedRow, column_index: Int) -> Result[Bytes, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Bytes(value) => Ok(value),
+            other => Err(typed_expected_type_error("bytes", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_json(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Json(value) => Ok(value),
+            other => Err(typed_expected_type_error("json", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_jsonb(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Jsonb(value) => Ok(value),
+            other => Err(typed_expected_type_error("jsonb", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_uuid(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Uuid(value) => Ok(value),
+            other => Err(typed_expected_type_error("uuid", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_date(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Date(value) => Ok(value),
+            other => Err(typed_expected_type_error("date", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_time(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Time(value) => Ok(value),
+            other => Err(typed_expected_type_error("time", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_timestamp(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Timestamp(value) => Ok(value),
+            other => Err(typed_expected_type_error("timestamp", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_timestamptz(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Timestamptz(value) => Ok(value),
+            other => Err(typed_expected_type_error("timestamptz", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_timetz(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Timetz(value) => Ok(value),
+            other => Err(typed_expected_type_error("timetz", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_interval(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Interval(value) => Ok(value),
+            other => Err(typed_expected_type_error("interval", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_inet(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Inet(value) => Ok(value),
+            other => Err(typed_expected_type_error("inet", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_cidr(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Cidr(value) => Ok(value),
+            other => Err(typed_expected_type_error("cidr", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_macaddr(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Macaddr(value) => Ok(value),
+            other => Err(typed_expected_type_error("macaddr", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_bit(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Bit(value) => Ok(value),
+            other => Err(typed_expected_type_error("bit", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_varbit(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Varbit(value) => Ok(value),
+            other => Err(typed_expected_type_error("varbit", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_xml(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Xml(value) => Ok(value),
+            other => Err(typed_expected_type_error("xml", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_money(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Money(value) => Ok(value),
+            other => Err(typed_expected_type_error("money", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_tsvector(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Tsvector(value) => Ok(value),
+            other => Err(typed_expected_type_error("tsvector", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_tsquery(row: PgTypedRow, column_index: Int) -> Result[String, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Tsquery(value) => Ok(value),
+            other => Err(typed_expected_type_error("tsquery", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_int4_range(row: PgTypedRow, column_index: Int) -> Result[PgRange, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Int4Range(value) => Ok(value),
+            other => Err(typed_expected_type_error("int4range", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_int8_range(row: PgTypedRow, column_index: Int) -> Result[PgRange, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Int8Range(value) => Ok(value),
+            other => Err(typed_expected_type_error("int8range", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_num_range(row: PgTypedRow, column_index: Int) -> Result[PgRange, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            NumRange(value) => Ok(value),
+            other => Err(typed_expected_type_error("numrange", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_ts_range(row: PgTypedRow, column_index: Int) -> Result[PgRange, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            TsRange(value) => Ok(value),
+            other => Err(typed_expected_type_error("tsrange", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_tstz_range(row: PgTypedRow, column_index: Int) -> Result[PgRange, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            TstzRange(value) => Ok(value),
+            other => Err(typed_expected_type_error("tstzrange", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_date_range(row: PgTypedRow, column_index: Int) -> Result[PgRange, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            DateRange(value) => Ok(value),
+            other => Err(typed_expected_type_error("daterange", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_int4_multirange(row: PgTypedRow, column_index: Int) -> Result[Vec[PgRange], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Int4MultiRange(value) => Ok(value),
+            other => Err(typed_expected_type_error("int4multirange", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_int8_multirange(row: PgTypedRow, column_index: Int) -> Result[Vec[PgRange], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Int8MultiRange(value) => Ok(value),
+            other => Err(typed_expected_type_error("int8multirange", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_num_multirange(row: PgTypedRow, column_index: Int) -> Result[Vec[PgRange], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            NumMultiRange(value) => Ok(value),
+            other => Err(typed_expected_type_error("nummultirange", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_ts_multirange(row: PgTypedRow, column_index: Int) -> Result[Vec[PgRange], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            TsMultiRange(value) => Ok(value),
+            other => Err(typed_expected_type_error("tsmultirange", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_tstz_multirange(row: PgTypedRow, column_index: Int) -> Result[Vec[PgRange], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            TstzMultiRange(value) => Ok(value),
+            other => Err(typed_expected_type_error("tstzmultirange", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_date_multirange(row: PgTypedRow, column_index: Int) -> Result[Vec[PgRange], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            DateMultiRange(value) => Ok(value),
+            other => Err(typed_expected_type_error("datemultirange", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_point(row: PgTypedRow, column_index: Int) -> Result[PgPoint, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Point(value) => Ok(value),
+            other => Err(typed_expected_type_error("point", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_line(row: PgTypedRow, column_index: Int) -> Result[PgLine, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Line(value) => Ok(value),
+            other => Err(typed_expected_type_error("line", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_lseg(row: PgTypedRow, column_index: Int) -> Result[PgLseg, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Lseg(value) => Ok(value),
+            other => Err(typed_expected_type_error("lseg", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_box(row: PgTypedRow, column_index: Int) -> Result[PgBox, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Box(value) => Ok(value),
+            other => Err(typed_expected_type_error("box", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_path(row: PgTypedRow, column_index: Int) -> Result[PgPath, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Path(value) => Ok(value),
+            other => Err(typed_expected_type_error("path", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_polygon(row: PgTypedRow, column_index: Int) -> Result[PgPolygon, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Polygon(value) => Ok(value),
+            other => Err(typed_expected_type_error("polygon", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_circle(row: PgTypedRow, column_index: Int) -> Result[PgCircle, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Circle(value) => Ok(value),
+            other => Err(typed_expected_type_error("circle", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_enum(row: PgTypedRow, column_index: Int) -> Result[PgEnumValue, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            EnumValue(value) => Ok(value),
+            other => Err(typed_expected_type_error("enum", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_domain(row: PgTypedRow, column_index: Int) -> Result[PgDomainValue, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            DomainValue(value) => Ok(value),
+            other => Err(typed_expected_type_error("domain", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_composite(row: PgTypedRow, column_index: Int) -> Result[PgCompositeValue, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            CompositeValue(value) => Ok(value),
+            other => Err(typed_expected_type_error("composite", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_extension(row: PgTypedRow, column_index: Int) -> Result[PgExtensionValue, String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            ExtensionValue(value) => Ok(value),
+            other => Err(typed_expected_type_error("extension", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_bool_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[Bool]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            BoolArray(value) => Ok(value),
+            other => Err(typed_expected_type_error("bool[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_int2_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[Int]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Int2Array(value) => Ok(value),
+            other => Err(typed_expected_type_error("int2[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_int8_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[Int]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Int8Array(value) => Ok(value),
+            other => Err(typed_expected_type_error("int8[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_float4_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[Float]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Float4Array(value) => Ok(value),
+            other => Err(typed_expected_type_error("float4[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_float8_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[Float]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            Float8Array(value) => Ok(value),
+            other => Err(typed_expected_type_error("float8[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_numeric_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[String]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            NumericArray(value) => Ok(value),
+            other => Err(typed_expected_type_error("numeric[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_bytea_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[Bytes]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            ByteaArray(value) => Ok(value),
+            other => Err(typed_expected_type_error("bytea[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_date_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[String]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            DateArray(value) => Ok(value),
+            other => Err(typed_expected_type_error("date[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_timestamptz_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[String]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            TimestamptzArray(value) => Ok(value),
+            other => Err(typed_expected_type_error("timestamptz[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_inet_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[String]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            InetArray(value) => Ok(value),
+            other => Err(typed_expected_type_error("inet[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_text_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[String]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            TextArray(value) => Ok(value),
+            other => Err(typed_expected_type_error("text[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_int_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[Int]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            IntArray(value) => Ok(value),
+            other => Err(typed_expected_type_error("int[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_uuid_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[String]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            UuidArray(value) => Ok(value),
+            other => Err(typed_expected_type_error("uuid[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_timestamp_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[String]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            TimestampArray(value) => Ok(value),
+            other => Err(typed_expected_type_error("timestamp[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_jsonb_array(row: PgTypedRow, column_index: Int) -> Result[Vec[Option[String]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            JsonbArray(value) => Ok(value),
+            other => Err(typed_expected_type_error("jsonb[]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_text_array2d(row: PgTypedRow, column_index: Int) -> Result[Vec[Vec[Option[String]]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            TextArray2D(value) => Ok(value),
+            other => Err(typed_expected_type_error("text[][]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_get_int_array2d(row: PgTypedRow, column_index: Int) -> Result[Vec[Vec[Option[Int]]], String] {
+    let raw = typed_row_scalar_at(row, column_index);
+    match raw {
+        Ok(scalar) => match scalar {
+            IntArray2D(value) => Ok(value),
+            other => Err(typed_expected_type_error("int[][]", typed_scalar_type_name(other))),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn row_to_typed_with_hints_and_codecs(row: PgRow, columns: Vec[PgColumn], hints: Vec[PgTypeHint], codecs: Vec[PgExtensionCodec]) -> PgTypedRow {
+    let mut values: Vec[PgValue] = vec.new_vec();
+    let mut i = 0;
+    while i < columns.len {
+        let column = match vec.get(columns, i) {
+            Some(v) => v,
+            None => empty_column(),
+        };
+        let cell: Option[String] = match vec.get(row.values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        values = vec.push(values, decode_cell_with_column_with_hints_and_codecs(cell, column, hints, codecs));
+        i = i + 1;
+    };
+    PgTypedRow {
+        values: values,
+    }
+}
+
+pub fn row_to_typed_with_hints(row: PgRow, columns: Vec[PgColumn], hints: Vec[PgTypeHint]) -> PgTypedRow {
+    row_to_typed_with_hints_and_codecs(row, columns, hints, empty_extension_codecs())
+}
+
+pub fn row_to_typed(row: PgRow, columns: Vec[PgColumn]) -> PgTypedRow {
+    row_to_typed_with_hints(row, columns, empty_type_hints())
+}
+
+pub fn result_to_typed_with_hints_and_codecs(result: PgResult, hints: Vec[PgTypeHint], codecs: Vec[PgExtensionCodec]) -> PgTypedResult {
+    let mut typed_rows: Vec[PgTypedRow] = vec.new_vec();
+    let mut i = 0;
+    while i < result.rows.len {
+        let row = match vec.get(result.rows, i) {
+            Some(v) => v,
+            None => PgRow { values: empty_option_string_values() },
+        };
+        typed_rows = vec.push(typed_rows, row_to_typed_with_hints_and_codecs(row, result.columns, hints, codecs));
+        i = i + 1;
+    };
+    PgTypedResult {
+        command_tag: result.command_tag,
+        affected_rows: result.affected_rows,
+        columns: result.columns,
+        rows: typed_rows,
+    }
+}
+
+pub fn result_to_typed_with_hints(result: PgResult, hints: Vec[PgTypeHint]) -> PgTypedResult {
+    result_to_typed_with_hints_and_codecs(result, hints, empty_extension_codecs())
+}
+
+pub fn result_to_typed(result: PgResult) -> PgTypedResult {
+    result_to_typed_with_hints(result, empty_type_hints())
+}
+
+pub fn param_from_text(cell: Option[String]) -> PgParam {
+    match cell {
+        Some(text) => ParamText(text),
+        None => DbNull(),
+    }
+}
+
+pub fn params_from_text(values: Vec[Option[String]]) -> Vec[PgParam] {
+    let mut params: Vec[PgParam] = vec.new_vec();
+    let mut i = 0;
+    while i < values.len {
+        let value: Option[String] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        params = vec.push(params, param_from_text(value));
+        i = i + 1;
+    };
+    params
+}
+
+pub fn param_to_text(param: PgParam) -> Option[String] {
+    match param {
+        DbNull() => None(),
+        ParamBool(value) => Some(if value { "true" } else { "false" }),
+        ParamInt(value) => Some(string.int_to_string(value)),
+        ParamFloat(value) => Some(string.float_to_string(value)),
+        ParamNumeric(value) => Some(value),
+        ParamText(value) => Some(value),
+        ParamBytes(value) => Some(bytes.to_string_lossy(value)),
+        ParamJson(value) => Some(value),
+        ParamJsonb(value) => Some(value),
+        ParamUuid(value) => Some(value),
+        ParamDate(value) => Some(value),
+        ParamTime(value) => Some(value),
+        ParamTimetz(value) => Some(value),
+        ParamInterval(value) => Some(value),
+        ParamTimestamp(value) => Some(value),
+        ParamTimestamptz(value) => Some(value),
+        ParamInet(value) => Some(value),
+        ParamCidr(value) => Some(value),
+        ParamMacaddr(value) => Some(value),
+        ParamBit(value) => Some(value),
+        ParamVarbit(value) => Some(value),
+        ParamXml(value) => Some(value),
+        ParamMoney(value) => Some(value),
+        ParamTsvector(value) => Some(value),
+        ParamTsquery(value) => Some(value),
+        ParamInt4Range(value) => Some(pg_range_to_text(value)),
+        ParamInt8Range(value) => Some(pg_range_to_text(value)),
+        ParamNumRange(value) => Some(pg_range_to_text(value)),
+        ParamTsRange(value) => Some(pg_range_to_text(value)),
+        ParamTstzRange(value) => Some(pg_range_to_text(value)),
+        ParamDateRange(value) => Some(pg_range_to_text(value)),
+        ParamInt4MultiRange(values) => Some(pg_multirange_to_text(values)),
+        ParamInt8MultiRange(values) => Some(pg_multirange_to_text(values)),
+        ParamNumMultiRange(values) => Some(pg_multirange_to_text(values)),
+        ParamTsMultiRange(values) => Some(pg_multirange_to_text(values)),
+        ParamTstzMultiRange(values) => Some(pg_multirange_to_text(values)),
+        ParamDateMultiRange(values) => Some(pg_multirange_to_text(values)),
+        ParamPoint(value) => Some(pg_point_to_text(value)),
+        ParamLine(value) => Some(pg_line_to_text(value)),
+        ParamLseg(value) => Some(pg_lseg_to_text(value)),
+        ParamBox(value) => Some(pg_box_to_text(value)),
+        ParamPath(value) => Some(pg_path_to_text(value)),
+        ParamPolygon(value) => Some(pg_polygon_to_text(value)),
+        ParamCircle(value) => Some(pg_circle_to_text(value)),
+        ParamEnum(value) => Some(value),
+        ParamDomain(value) => Some(value),
+        ParamComposite(values) => Some(pg_composite_to_text(values)),
+        ParamExtension(value) => Some(value),
+        ParamBoolArray(values) => Some(pg_bool_array_param_to_text(values)),
+        ParamInt2Array(values) => Some(pg_int_array_param_to_text(values)),
+        ParamInt8Array(values) => Some(pg_int_array_param_to_text(values)),
+        ParamFloat4Array(values) => Some(pg_float_array_param_to_text(values)),
+        ParamFloat8Array(values) => Some(pg_float_array_param_to_text(values)),
+        ParamNumericArray(values) => Some(pg_string_array_param_to_text(values)),
+        ParamByteaArray(values) => Some(pg_bytes_array_param_to_text(values)),
+        ParamDateArray(values) => Some(pg_string_array_param_to_text(values)),
+        ParamTimestamptzArray(values) => Some(pg_string_array_param_to_text(values)),
+        ParamInetArray(values) => Some(pg_string_array_param_to_text(values)),
+        ParamTextArray(values) => Some(pg_string_array_param_to_text(values)),
+        ParamIntArray(values) => Some(pg_int_array_param_to_text(values)),
+        ParamUuidArray(values) => Some(pg_string_array_param_to_text(values)),
+        ParamTimestampArray(values) => Some(pg_string_array_param_to_text(values)),
+        ParamJsonbArray(values) => Some(pg_string_array_param_to_text(values)),
+        ParamTextArray2D(values) => Some(pg_string_array_2d_param_to_text(values)),
+        ParamIntArray2D(values) => Some(pg_int_array_2d_param_to_text(values)),
+    }
+}
+
+pub fn params_to_text(params: Vec[PgParam]) -> Vec[Option[String]] {
+    let mut values: Vec[Option[String]] = vec.new_vec();
+    let mut i = 0;
+    while i < params.len {
+        let param: PgParam = match vec.get(params, i) {
+            Some(v) => v,
+            None => param_from_text(None()),
+        };
+        values = vec.push(values, param_to_text(param));
+        i = i + 1;
+    };
+    values
+}
+
+pub fn empty_prepared_statement(name: String) -> PgPreparedStatement {
+    let param_oids: Vec[Int] = vec.new_vec();
+    let cols: Vec[PgColumn] = vec.new_vec();
+    PgPreparedStatement {
+        name: name,
+        parameter_type_oids: param_oids,
+        columns: cols,
+    }
+}

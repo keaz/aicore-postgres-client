@@ -1,0 +1,357 @@
+module pg.tests.integration.ptype_020_live;
+
+import std.io;
+import std.bytes;
+import std.string;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.test_support;
+import pg.types;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_typed(err: PgError, cfg: PgConfig) -> PgTypedQueryOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    PgTypedQueryOutcome {
+        client: test_support.must_connect_cfg(cfg),
+        result: empty_typed_result(),
+    }
+}
+
+fn first_row(result: PgTypedResult) -> PgTypedRow {
+    match typed_result_row_at(result, 0) {
+        Ok(v) => v,
+        Err(_) => empty_typed_row(),
+    }
+}
+
+#[test]
+fn test_live_ptype_020_temporal_and_network_binary_bind_roundtrip() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = test_support.must_connect_cfg(cfg);
+
+    let prepared = test_support.must_prepare_cfg(
+        client,
+        "ptype_020_temporal_network_binary",
+        "SELECT $1::date, $2::time, $3::timetz, $4::timestamp, $5::timestamptz, $6::inet, $7::cidr, $8::macaddr",
+        cfg
+    );
+    client = prepared.client;
+
+    let p_oids = prepared.statement.parameter_type_oids;
+    if match vec.get(p_oids, 0) { Some(v) => v, None => 0 } == pg_oid_date() { () } else { panic("ptype-020 param oid date mismatch"); };
+    if match vec.get(p_oids, 1) { Some(v) => v, None => 0 } == pg_oid_time() { () } else { panic("ptype-020 param oid time mismatch"); };
+    if match vec.get(p_oids, 2) { Some(v) => v, None => 0 } == pg_oid_timetz() { () } else { panic("ptype-020 param oid timetz mismatch"); };
+    if match vec.get(p_oids, 3) { Some(v) => v, None => 0 } == pg_oid_timestamp() { () } else { panic("ptype-020 param oid timestamp mismatch"); };
+    if match vec.get(p_oids, 4) { Some(v) => v, None => 0 } == pg_oid_timestamptz() { () } else { panic("ptype-020 param oid timestamptz mismatch"); };
+    if match vec.get(p_oids, 5) { Some(v) => v, None => 0 } == pg_oid_inet() { () } else { panic("ptype-020 param oid inet mismatch"); };
+    if match vec.get(p_oids, 6) { Some(v) => v, None => 0 } == pg_oid_cidr() { () } else { panic("ptype-020 param oid cidr mismatch"); };
+    if match vec.get(p_oids, 7) { Some(v) => v, None => 0 } == pg_oid_macaddr() { () } else { panic("ptype-020 param oid macaddr mismatch"); };
+
+    let mut params: Vec[PgParam] = vec.new_vec();
+    params = vec.push(params, ParamDate("2026-01-02"));
+    params = vec.push(params, ParamTime("03:04:05"));
+    params = vec.push(params, ParamTimetz("03:04:05+05:30"));
+    params = vec.push(params, ParamTimestamp("2026-01-02 03:04:05"));
+    params = vec.push(params, ParamTimestamptz("2026-01-02 03:04:05+00"));
+    params = vec.push(params, ParamInet("192.168.1.2"));
+    params = vec.push(params, ParamCidr("10.20.0.0/16"));
+    params = vec.push(params, ParamMacaddr("08:00:2b:01:02:03"));
+
+    let executed = match execute_prepared_typed_rows(client, "ptype_020_temporal_network_binary", params) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_typed(err, cfg),
+    };
+    client = executed.client;
+
+    if executed.result.rows.len == 1 { () } else { panic("ptype-020 expected one row"); };
+    let row = first_row(executed.result);
+
+    let mut i = 0;
+    while i < 8 {
+        let col = match vec.get(executed.result.columns, i) {
+            Some(v) => v,
+            None => PgColumn {
+                name: "",
+                table_oid: 0,
+                attr_number: 0,
+                type_oid: 0,
+                type_size: -1,
+                type_modifier: -1,
+                format_code: pg_format_text(),
+            },
+        };
+        if pg_is_binary_format(col.format_code) { () } else { panic("ptype-020 expected binary result format"); };
+        i = i + 1;
+    };
+
+    if match typed_row_get_date(row, 0) { Ok(v) => string.len(v) == string.len("2026-01-02") && string.contains(v, "2026-01-02"), Err(_) => false } { () } else { panic("ptype-020 date decode mismatch"); };
+    if match typed_row_get_time(row, 1) { Ok(v) => string.len(v) == string.len("03:04:05") && string.contains(v, "03:04:05"), Err(_) => false } { () } else { panic("ptype-020 time decode mismatch"); };
+    if match typed_row_get_timetz(row, 2) { Ok(v) => string.contains(v, "03:04:05") && string.contains(v, "+05:30"), Err(_) => false } { () } else { panic("ptype-020 timetz decode mismatch"); };
+    if match typed_row_get_timestamp(row, 3) { Ok(v) => string.contains(v, "2026-01-02 03:04:05"), Err(_) => false } { () } else { panic("ptype-020 timestamp decode mismatch"); };
+    if match typed_row_get_timestamptz(row, 4) { Ok(v) => string.contains(v, "2026-01-02 03:04:05"), Err(_) => false } { () } else { panic("ptype-020 timestamptz decode mismatch"); };
+    if match typed_row_get_inet(row, 5) { Ok(v) => string.len(v) == string.len("192.168.1.2") && string.contains(v, "192.168.1.2"), Err(_) => false } { () } else { panic("ptype-020 inet decode mismatch"); };
+    if match typed_row_get_cidr(row, 6) { Ok(v) => string.len(v) == string.len("10.20.0.0/16") && string.contains(v, "10.20.0.0/16"), Err(_) => false } { () } else { panic("ptype-020 cidr decode mismatch"); };
+    if match typed_row_get_macaddr(row, 7) { Ok(v) => string.len(v) == string.len("08:00:2b:01:02:03") && string.contains(v, "08:00:2b:01:02:03"), Err(_) => false } { () } else { panic("ptype-020 macaddr decode mismatch"); };
+
+    client = test_support.must_client_cfg(close_prepared(client, "ptype_020_temporal_network_binary"), cfg);
+    client = test_support.must_client_cfg(close(client), cfg);
+    let _closed_ok = client.closed;
+}
+
+fn range_matches(value: PgRange, lower_text: String, upper_text: String) -> Bool {
+    if value.empty {
+        false
+    } else {
+        let lower_ok = match value.lower {
+            Inclusive(v) => string.contains(v, lower_text),
+            Exclusive(v) => string.contains(v, lower_text),
+            Unbounded() => false,
+        };
+        let upper_ok = match value.upper {
+            Inclusive(v) => string.contains(v, upper_text),
+            Exclusive(v) => string.contains(v, upper_text),
+            Unbounded() => false,
+        };
+        lower_ok && upper_ok
+    }
+}
+
+#[test]
+fn test_live_ptype_020_range_and_array_binary_bind_roundtrip() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = test_support.must_connect_cfg(cfg);
+
+    let prepared = test_support.must_prepare_cfg(
+        client,
+        "ptype_020_range_array_binary",
+        "SELECT $1::int4range, $2::tsrange, $3::int4multirange, $4::bool[], $5::int2[], $6::int8[], $7::bytea[], $8::date[], $9::timestamptz[], $10::inet[], $11::text[], $12::int4[], $13::uuid[], $14::timestamp[], $15::jsonb[], $16::text[][], $17::int4[][]",
+        cfg
+    );
+    client = prepared.client;
+
+    let int4_range = PgRange {
+        empty: false,
+        lower: Inclusive("1"),
+        upper: Exclusive("10"),
+    };
+    let ts_range = PgRange {
+        empty: false,
+        lower: Inclusive("2026-01-02 03:04:05"),
+        upper: Exclusive("2026-01-03 03:04:05"),
+    };
+    let mr = vec.append(vec.vec_of(int4_range), vec.vec_of(PgRange {
+        empty: false,
+        lower: Inclusive("20"),
+        upper: Exclusive("30"),
+    }));
+
+    let mut bool_arr: Vec[Option[Bool]] = vec.new_vec();
+    bool_arr = vec.push(bool_arr, Some(true));
+    bool_arr = vec.push(bool_arr, None());
+    bool_arr = vec.push(bool_arr, Some(false));
+
+    let mut int2_arr: Vec[Option[Int]] = vec.new_vec();
+    int2_arr = vec.push(int2_arr, Some(7));
+    int2_arr = vec.push(int2_arr, None());
+    int2_arr = vec.push(int2_arr, Some(0 - 2));
+
+    let mut int8_arr: Vec[Option[Int]] = vec.new_vec();
+    int8_arr = vec.push(int8_arr, Some(123456789012));
+    int8_arr = vec.push(int8_arr, None());
+
+    let mut bytea_arr: Vec[Option[Bytes]] = vec.new_vec();
+    bytea_arr = vec.push(bytea_arr, Some(bytes.from_string("ab")));
+    bytea_arr = vec.push(bytea_arr, None());
+    bytea_arr = vec.push(bytea_arr, Some(bytes.from_string("z")));
+
+    let mut date_arr: Vec[Option[String]] = vec.new_vec();
+    date_arr = vec.push(date_arr, Some("2026-01-02"));
+    date_arr = vec.push(date_arr, None());
+    date_arr = vec.push(date_arr, Some("2026-01-03"));
+
+    let mut tstz_arr: Vec[Option[String]] = vec.new_vec();
+    tstz_arr = vec.push(tstz_arr, Some("2026-01-02 03:04:05+00"));
+    tstz_arr = vec.push(tstz_arr, None());
+
+    let mut inet_arr: Vec[Option[String]] = vec.new_vec();
+    inet_arr = vec.push(inet_arr, Some("10.0.0.1"));
+    inet_arr = vec.push(inet_arr, None());
+    inet_arr = vec.push(inet_arr, Some("10.0.0.0/24"));
+
+    let mut text_arr: Vec[Option[String]] = vec.new_vec();
+    text_arr = vec.push(text_arr, Some("alpha"));
+    text_arr = vec.push(text_arr, None());
+    text_arr = vec.push(text_arr, Some("beta"));
+
+    let mut int_arr: Vec[Option[Int]] = vec.new_vec();
+    int_arr = vec.push(int_arr, Some(1));
+    int_arr = vec.push(int_arr, None());
+    int_arr = vec.push(int_arr, Some(2));
+
+    let mut uuid_arr: Vec[Option[String]] = vec.new_vec();
+    uuid_arr = vec.push(uuid_arr, Some("550e8400-e29b-41d4-a716-446655440000"));
+    uuid_arr = vec.push(uuid_arr, None());
+
+    let mut ts_arr: Vec[Option[String]] = vec.new_vec();
+    ts_arr = vec.push(ts_arr, Some("2026-01-02 03:04:05"));
+    ts_arr = vec.push(ts_arr, None());
+
+    let mut jsonb_arr: Vec[Option[String]] = vec.new_vec();
+    jsonb_arr = vec.push(jsonb_arr, Some("{\"k\":1}"));
+    jsonb_arr = vec.push(jsonb_arr, None());
+
+    let mut text_arr_2d: Vec[Vec[Option[String]]] = vec.new_vec();
+    let none_text: Option[String] = None();
+    text_arr_2d = vec.push(text_arr_2d, vec.append(vec.vec_of(Some("a")), vec.vec_of(none_text)));
+    text_arr_2d = vec.push(text_arr_2d, vec.append(vec.vec_of(Some("b")), vec.vec_of(Some("cc"))));
+
+    let mut int_arr_2d: Vec[Vec[Option[Int]]] = vec.new_vec();
+    let none_int: Option[Int] = None();
+    int_arr_2d = vec.push(int_arr_2d, vec.append(vec.vec_of(Some(1)), vec.vec_of(none_int)));
+    int_arr_2d = vec.push(int_arr_2d, vec.append(vec.vec_of(Some(2)), vec.vec_of(Some(3))));
+
+    let mut params: Vec[PgParam] = vec.new_vec();
+    params = vec.push(params, ParamInt4Range(int4_range));
+    params = vec.push(params, ParamTsRange(ts_range));
+    params = vec.push(params, ParamInt4MultiRange(mr));
+    params = vec.push(params, ParamBoolArray(bool_arr));
+    params = vec.push(params, ParamInt2Array(int2_arr));
+    params = vec.push(params, ParamInt8Array(int8_arr));
+    params = vec.push(params, ParamByteaArray(bytea_arr));
+    params = vec.push(params, ParamDateArray(date_arr));
+    params = vec.push(params, ParamTimestamptzArray(tstz_arr));
+    params = vec.push(params, ParamInetArray(inet_arr));
+    params = vec.push(params, ParamTextArray(text_arr));
+    params = vec.push(params, ParamIntArray(int_arr));
+    params = vec.push(params, ParamUuidArray(uuid_arr));
+    params = vec.push(params, ParamTimestampArray(ts_arr));
+    params = vec.push(params, ParamJsonbArray(jsonb_arr));
+    params = vec.push(params, ParamTextArray2D(text_arr_2d));
+    params = vec.push(params, ParamIntArray2D(int_arr_2d));
+
+    let executed = match execute_prepared_typed_rows(client, "ptype_020_range_array_binary", params) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_typed(err, cfg),
+    };
+    client = executed.client;
+
+    if executed.result.rows.len == 1 { () } else { panic("ptype-020 range/array expected one row"); };
+    let row = first_row(executed.result);
+
+    let mut i = 0;
+    while i < 17 {
+        let col = match vec.get(executed.result.columns, i) {
+            Some(v) => v,
+            None => PgColumn {
+                name: "",
+                table_oid: 0,
+                attr_number: 0,
+                type_oid: 0,
+                type_size: -1,
+                type_modifier: -1,
+                format_code: pg_format_text(),
+            },
+        };
+        if pg_is_binary_format(col.format_code) { () } else { panic("ptype-020 range/array expected binary format"); };
+        i = i + 1;
+    };
+
+    if match typed_row_get_int4_range(row, 0) { Ok(v) => range_matches(v, "1", "10"), Err(_) => false } { () } else { panic("ptype-020 int4range mismatch"); };
+    if match typed_row_get_ts_range(row, 1) { Ok(v) => !v.empty, Err(_) => false } { () } else { panic("ptype-020 tsrange mismatch"); };
+    if match typed_row_get_int4_multirange(row, 2) { Ok(v) => v.len == 2, Err(_) => false } { () } else { panic("ptype-020 int4multirange mismatch"); };
+    if match typed_row_get_bool_array(row, 3) { Ok(v) => v.len == 3, Err(_) => false } { () } else { panic("ptype-020 bool[] mismatch"); };
+    if match typed_row_get_int2_array(row, 4) { Ok(v) => v.len == 3, Err(_) => false } { () } else { panic("ptype-020 int2[] mismatch"); };
+    if match typed_row_get_int8_array(row, 5) { Ok(v) => v.len == 2, Err(_) => false } { () } else { panic("ptype-020 int8[] mismatch"); };
+    if match typed_row_get_bytea_array(row, 6) { Ok(v) => v.len == 3, Err(_) => false } { () } else { panic("ptype-020 bytea[] mismatch"); };
+    if match typed_row_get_date_array(row, 7) { Ok(v) => v.len == 3, Err(_) => false } { () } else { panic("ptype-020 date[] mismatch"); };
+    if match typed_row_get_timestamptz_array(row, 8) { Ok(v) => v.len == 2, Err(_) => false } { () } else { panic("ptype-020 timestamptz[] mismatch"); };
+    if match typed_row_get_inet_array(row, 9) { Ok(v) => v.len == 3, Err(_) => false } { () } else { panic("ptype-020 inet[] mismatch"); };
+    if match typed_row_get_text_array(row, 10) { Ok(v) => v.len == 3, Err(_) => false } { () } else { panic("ptype-020 text[] mismatch"); };
+    if match typed_row_get_int_array(row, 11) { Ok(v) => v.len == 3, Err(_) => false } { () } else { panic("ptype-020 int4[] mismatch"); };
+    if match typed_row_get_uuid_array(row, 12) { Ok(v) => v.len == 2, Err(_) => false } { () } else { panic("ptype-020 uuid[] mismatch"); };
+    if match typed_row_get_timestamp_array(row, 13) { Ok(v) => v.len == 2, Err(_) => false } { () } else { panic("ptype-020 timestamp[] mismatch"); };
+    if match typed_row_get_jsonb_array(row, 14) { Ok(v) => v.len == 2, Err(_) => false } { () } else { panic("ptype-020 jsonb[] mismatch"); };
+    if match typed_row_get_text_array2d(row, 15) { Ok(v) => v.len == 2, Err(_) => false } { () } else { panic("ptype-020 text[][] mismatch"); };
+    if match typed_row_get_int_array2d(row, 16) { Ok(v) => v.len == 2, Err(_) => false } { () } else { panic("ptype-020 int4[][] mismatch"); };
+
+    client = test_support.must_client_cfg(close_prepared(client, "ptype_020_range_array_binary"), cfg);
+    client = test_support.must_client_cfg(close(client), cfg);
+    let _closed_ok = client.closed;
+}
+
+#[test]
+fn test_live_ptype_020_geometric_binary_bind_roundtrip() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = test_support.must_connect_cfg(cfg);
+
+    let prepared = test_support.must_prepare_cfg(
+        client,
+        "ptype_020_geom_binary",
+        "SELECT $1::point, $2::line, $3::lseg, $4::box, $5::path, $6::polygon, $7::circle",
+        cfg
+    );
+    client = prepared.client;
+
+    let p1 = PgPoint { x: 1.0, y: 2.0 };
+    let p2 = PgPoint { x: 3.0, y: 4.0 };
+    let p3 = PgPoint { x: 5.0, y: 6.0 };
+    let points = vec.append(vec.append(vec.vec_of(p1), vec.vec_of(p2)), vec.vec_of(p3));
+
+    let mut params: Vec[PgParam] = vec.new_vec();
+    params = vec.push(params, ParamPoint(p1));
+    params = vec.push(params, ParamLine(PgLine { a: 1.0, b: 0.0 - 1.0, c: 0.0 }));
+    params = vec.push(params, ParamLseg(PgLseg { p1: p1, p2: p2 }));
+    params = vec.push(params, ParamBox(PgBox { high: p2, low: p1 }));
+    params = vec.push(params, ParamPath(PgPath { closed: false, points: points }));
+    params = vec.push(params, ParamPolygon(PgPolygon {
+        points: vec.append(vec.append(vec.vec_of(p1), vec.vec_of(p2)), vec.vec_of(p3)),
+    }));
+    params = vec.push(params, ParamCircle(PgCircle { center: p1, radius: 3.0 }));
+
+    let executed = match execute_prepared_typed_rows(client, "ptype_020_geom_binary", params) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_typed(err, cfg),
+    };
+    client = executed.client;
+
+    if executed.result.rows.len == 1 { () } else { panic("ptype-020 geom expected one row"); };
+    let row = first_row(executed.result);
+
+    let mut i = 0;
+    while i < 7 {
+        let col = match vec.get(executed.result.columns, i) {
+            Some(v) => v,
+            None => PgColumn {
+                name: "",
+                table_oid: 0,
+                attr_number: 0,
+                type_oid: 0,
+                type_size: -1,
+                type_modifier: -1,
+                format_code: pg_format_text(),
+            },
+        };
+        if pg_is_binary_format(col.format_code) { () } else { panic("ptype-020 geom expected binary format"); };
+        i = i + 1;
+    };
+
+    if match typed_row_get_point(row, 0) { Ok(v) => v.x == 1.0 && v.y == 2.0, Err(_) => false } { () } else { panic("ptype-020 point mismatch"); };
+    if match typed_row_get_line(row, 1) { Ok(v) => v.a == 1.0 && v.b == 0.0 - 1.0 && v.c == 0.0, Err(_) => false } { () } else { panic("ptype-020 line mismatch"); };
+    if match typed_row_get_lseg(row, 2) { Ok(v) => v.p1.x == 1.0 && v.p2.y == 4.0, Err(_) => false } { () } else { panic("ptype-020 lseg mismatch"); };
+    if match typed_row_get_box(row, 3) { Ok(v) => v.high.x == 3.0 && v.low.y == 2.0, Err(_) => false } { () } else { panic("ptype-020 box mismatch"); };
+    if match typed_row_get_path(row, 4) { Ok(v) => !v.closed && v.points.len == 3, Err(_) => false } { () } else { panic("ptype-020 path mismatch"); };
+    if match typed_row_get_polygon(row, 5) { Ok(v) => v.points.len == 3, Err(_) => false } { () } else { panic("ptype-020 polygon mismatch"); };
+    if match typed_row_get_circle(row, 6) { Ok(v) => v.center.x == 1.0 && v.radius == 3.0, Err(_) => false } { () } else { panic("ptype-020 circle mismatch"); };
+
+    client = test_support.must_client_cfg(close_prepared(client, "ptype_020_geom_binary"), cfg);
+    client = test_support.must_client_cfg(close(client), cfg);
+    let _closed_ok = client.closed;
+}

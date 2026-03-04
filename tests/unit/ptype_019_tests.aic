@@ -1,0 +1,394 @@
+module pg.tests.unit.ptype_019;
+
+import std.string;
+import std.vec;
+import pg.types;
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn range_1_10() -> PgRange {
+    PgRange {
+        empty: false,
+        lower: Inclusive("1"),
+        upper: Exclusive("10"),
+    }
+}
+
+fn range_20_30() -> PgRange {
+    PgRange {
+        empty: false,
+        lower: Inclusive("20"),
+        upper: Exclusive("30"),
+    }
+}
+
+fn range_matches(value: PgRange, lower_text: String, upper_text: String) -> Bool {
+    if value.empty {
+        false
+    } else {
+        let lower_ok = match value.lower {
+            Inclusive(v) => string_equals(v, lower_text),
+            _ => false,
+        };
+        let upper_ok = match value.upper {
+            Exclusive(v) => string_equals(v, upper_text),
+            _ => false,
+        };
+        lower_ok && upper_ok
+    }
+}
+
+fn multirange_sample() -> Vec[PgRange] {
+    vec.append(vec.vec_of(range_1_10()), vec.vec_of(range_20_30()))
+}
+
+fn multirange_matches(value: Vec[PgRange]) -> Bool {
+    if value.len != 2 {
+        false
+    } else {
+        let first = match vec.get(value, 0) {
+            Some(v) => v,
+            None => PgRange {
+                empty: true,
+                lower: Unbounded(),
+                upper: Unbounded(),
+            },
+        };
+        let second = match vec.get(value, 1) {
+            Some(v) => v,
+            None => PgRange {
+                empty: true,
+                lower: Unbounded(),
+                upper: Unbounded(),
+            },
+        };
+        range_matches(first, "1", "10") && range_matches(second, "20", "30")
+    }
+}
+
+fn option_string_is(value: Option[String], expected: String) -> Bool {
+    match value {
+        Some(v) => string_equals(v, expected),
+        None => false,
+    }
+}
+
+fn option_int_is(value: Option[Int], expected: Int) -> Bool {
+    match value {
+        Some(v) => v == expected,
+        None => false,
+    }
+}
+
+fn none_text() -> Option[String] {
+    let out: Option[String] = None();
+    out
+}
+
+fn none_int() -> Option[Int] {
+    let out: Option[Int] = None();
+    out
+}
+
+fn ptype_019_fixture_row() -> PgTypedRow {
+    let text_array = vec.append(
+        vec.append(vec.vec_of(Some("alpha")), vec.vec_of(none_text())),
+        vec.vec_of(Some("beta"))
+    );
+    let int_array = vec.append(
+        vec.append(vec.vec_of(Some(7)), vec.vec_of(none_int())),
+        vec.vec_of(Some(9))
+    );
+    let uuid_array = vec.append(
+        vec.vec_of(Some("550e8400-e29b-41d4-a716-446655440000")),
+        vec.vec_of(none_text())
+    );
+    let timestamp_array = vec.append(
+        vec.vec_of(Some("2026-01-02 03:04:05")),
+        vec.vec_of(none_text())
+    );
+    let jsonb_array = vec.append(
+        vec.vec_of(Some("{\"k\":1}")),
+        vec.vec_of(none_text())
+    );
+
+    let text_array_2d = vec.append(
+        vec.vec_of(vec.append(vec.vec_of(Some("r1c1")), vec.vec_of(none_text()))),
+        vec.vec_of(vec.append(vec.vec_of(Some("r2c1")), vec.vec_of(Some("r2c2"))))
+    );
+    let int_array_2d = vec.append(
+        vec.vec_of(vec.append(vec.vec_of(Some(1)), vec.vec_of(none_int()))),
+        vec.vec_of(vec.append(vec.vec_of(Some(2)), vec.vec_of(Some(3))))
+    );
+
+    let mut values: Vec[PgValue] = vec.new_vec();
+    values = vec.push(values, Scalar(Inet("10.0.0.1")));
+    values = vec.push(values, Scalar(Cidr("10.0.0.0/24")));
+    values = vec.push(values, Scalar(Macaddr("08:00:2b:01:02:03")));
+    values = vec.push(values, Scalar(Bit("1010")));
+    values = vec.push(values, Scalar(Varbit("101")));
+    values = vec.push(values, Scalar(Xml("<root attr=\"1\"/>")));
+    values = vec.push(values, Scalar(Money("$12.34")));
+    values = vec.push(values, Scalar(Tsvector("'fat':1 'rat':2")));
+    values = vec.push(values, Scalar(Tsquery("fat & rat")));
+    values = vec.push(values, Scalar(Timetz("03:04:05+05:30")));
+    values = vec.push(values, Scalar(Interval("1 day 02:03:04")));
+
+    values = vec.push(values, Scalar(Int4Range(range_1_10())));
+    values = vec.push(values, Scalar(Int8Range(range_1_10())));
+    values = vec.push(values, Scalar(NumRange(range_1_10())));
+    values = vec.push(values, Scalar(TsRange(range_1_10())));
+    values = vec.push(values, Scalar(TstzRange(range_1_10())));
+    values = vec.push(values, Scalar(DateRange(range_1_10())));
+
+    values = vec.push(values, Scalar(Int4MultiRange(multirange_sample())));
+    values = vec.push(values, Scalar(Int8MultiRange(multirange_sample())));
+    values = vec.push(values, Scalar(NumMultiRange(multirange_sample())));
+    values = vec.push(values, Scalar(TsMultiRange(multirange_sample())));
+    values = vec.push(values, Scalar(TstzMultiRange(multirange_sample())));
+    values = vec.push(values, Scalar(DateMultiRange(multirange_sample())));
+
+    values = vec.push(values, Scalar(Point(PgPoint { x: 1.0, y: 2.0 })));
+    values = vec.push(values, Scalar(Line(PgLine { a: 1.0, b: 0.0 - 1.0, c: 0.0 })));
+    values = vec.push(values, Scalar(Lseg(PgLseg {
+        p1: PgPoint { x: 1.0, y: 2.0 },
+        p2: PgPoint { x: 3.0, y: 4.0 },
+    })));
+    values = vec.push(values, Scalar(Box(PgBox {
+        high: PgPoint { x: 3.0, y: 4.0 },
+        low: PgPoint { x: 1.0, y: 2.0 },
+    })));
+    values = vec.push(values, Scalar(Path(PgPath {
+        closed: false,
+        points: vec.append(
+            vec.append(vec.vec_of(PgPoint { x: 1.0, y: 2.0 }), vec.vec_of(PgPoint { x: 3.0, y: 4.0 })),
+            vec.vec_of(PgPoint { x: 5.0, y: 6.0 })
+        ),
+    })));
+    values = vec.push(values, Scalar(Polygon(PgPolygon {
+        points: vec.append(
+            vec.append(vec.vec_of(PgPoint { x: 1.0, y: 2.0 }), vec.vec_of(PgPoint { x: 3.0, y: 4.0 })),
+            vec.vec_of(PgPoint { x: 5.0, y: 6.0 })
+        ),
+    })));
+    values = vec.push(values, Scalar(Circle(PgCircle {
+        center: PgPoint { x: 1.0, y: 2.0 },
+        radius: 3.0,
+    })));
+
+    values = vec.push(values, Scalar(EnumValue(PgEnumValue {
+        type_oid: 91001,
+        type_name: "status_enum",
+        label: "active",
+    })));
+    values = vec.push(values, Scalar(DomainValue(PgDomainValue {
+        type_oid: 91002,
+        type_name: "positive_qty",
+        domain_base_oid: 23,
+        text: "42",
+    })));
+    values = vec.push(values, Scalar(CompositeValue(PgCompositeValue {
+        type_oid: 91003,
+        type_name: "demo_pair",
+        fields: vec.append(vec.vec_of(Some("1")), vec.vec_of(Some("alpha"))),
+    })));
+    values = vec.push(values, Scalar(ExtensionValue(PgExtensionValue {
+        codec_name: "citext_codec",
+        type_oid: 91051,
+        type_name: "citext",
+        text: "MiXeD",
+    })));
+
+    values = vec.push(values, Scalar(TextArray(text_array)));
+    values = vec.push(values, Scalar(IntArray(int_array)));
+    values = vec.push(values, Scalar(UuidArray(uuid_array)));
+    values = vec.push(values, Scalar(TimestampArray(timestamp_array)));
+    values = vec.push(values, Scalar(JsonbArray(jsonb_array)));
+    values = vec.push(values, Scalar(TextArray2D(text_array_2d)));
+    values = vec.push(values, Scalar(IntArray2D(int_array_2d)));
+
+    values = vec.push(values, Scalar(Int(42)));
+    values = vec.push(values, Scalar(Text("legacy")));
+    let null_value: PgValue = DbNull();
+    values = vec.push(values, null_value);
+
+    PgTypedRow {
+        values: values,
+    }
+}
+
+#[test]
+fn test_ptype_019_typed_accessors_success_paths() -> () {
+    let row = ptype_019_fixture_row();
+
+    assert(match typed_row_get_inet(row, 0) { Ok(v) => string_equals(v, "10.0.0.1"), Err(_) => false });
+    assert(match typed_row_get_cidr(row, 1) { Ok(v) => string_equals(v, "10.0.0.0/24"), Err(_) => false });
+    assert(match typed_row_get_macaddr(row, 2) { Ok(v) => string_equals(v, "08:00:2b:01:02:03"), Err(_) => false });
+    assert(match typed_row_get_bit(row, 3) { Ok(v) => string_equals(v, "1010"), Err(_) => false });
+    assert(match typed_row_get_varbit(row, 4) { Ok(v) => string_equals(v, "101"), Err(_) => false });
+    assert(match typed_row_get_xml(row, 5) { Ok(v) => string.contains(v, "root"), Err(_) => false });
+    assert(match typed_row_get_money(row, 6) { Ok(v) => string_equals(v, "$12.34"), Err(_) => false });
+    assert(match typed_row_get_tsvector(row, 7) { Ok(v) => string.contains(v, "fat"), Err(_) => false });
+    assert(match typed_row_get_tsquery(row, 8) { Ok(v) => string.contains(v, "fat"), Err(_) => false });
+    assert(match typed_row_get_timetz(row, 9) { Ok(v) => string.contains(v, "+05:30"), Err(_) => false });
+    assert(match typed_row_get_interval(row, 10) { Ok(v) => string.contains(v, "1 day"), Err(_) => false });
+
+    assert(match typed_row_get_int4_range(row, 11) { Ok(v) => range_matches(v, "1", "10"), Err(_) => false });
+    assert(match typed_row_get_int8_range(row, 12) { Ok(v) => range_matches(v, "1", "10"), Err(_) => false });
+    assert(match typed_row_get_num_range(row, 13) { Ok(v) => range_matches(v, "1", "10"), Err(_) => false });
+    assert(match typed_row_get_ts_range(row, 14) { Ok(v) => range_matches(v, "1", "10"), Err(_) => false });
+    assert(match typed_row_get_tstz_range(row, 15) { Ok(v) => range_matches(v, "1", "10"), Err(_) => false });
+    assert(match typed_row_get_date_range(row, 16) { Ok(v) => range_matches(v, "1", "10"), Err(_) => false });
+
+    assert(match typed_row_get_int4_multirange(row, 17) { Ok(v) => multirange_matches(v), Err(_) => false });
+    assert(match typed_row_get_int8_multirange(row, 18) { Ok(v) => multirange_matches(v), Err(_) => false });
+    assert(match typed_row_get_num_multirange(row, 19) { Ok(v) => multirange_matches(v), Err(_) => false });
+    assert(match typed_row_get_ts_multirange(row, 20) { Ok(v) => multirange_matches(v), Err(_) => false });
+    assert(match typed_row_get_tstz_multirange(row, 21) { Ok(v) => multirange_matches(v), Err(_) => false });
+    assert(match typed_row_get_date_multirange(row, 22) { Ok(v) => multirange_matches(v), Err(_) => false });
+
+    assert(match typed_row_get_point(row, 23) { Ok(v) => v.x == 1.0 && v.y == 2.0, Err(_) => false });
+    assert(match typed_row_get_line(row, 24) { Ok(v) => v.a == 1.0 && v.b == -1.0 && v.c == 0.0, Err(_) => false });
+    assert(match typed_row_get_lseg(row, 25) { Ok(v) => v.p1.x == 1.0 && v.p2.y == 4.0, Err(_) => false });
+    assert(match typed_row_get_box(row, 26) { Ok(v) => v.high.x == 3.0 && v.low.y == 2.0, Err(_) => false });
+    assert(match typed_row_get_path(row, 27) { Ok(v) => !v.closed && v.points.len == 3, Err(_) => false });
+    assert(match typed_row_get_polygon(row, 28) { Ok(v) => v.points.len == 3, Err(_) => false });
+    assert(match typed_row_get_circle(row, 29) { Ok(v) => v.center.x == 1.0 && v.radius == 3.0, Err(_) => false });
+
+    assert(match typed_row_get_enum(row, 30) {
+        Ok(v) => string_equals(v.type_name, "status_enum") && string_equals(v.label, "active"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_domain(row, 31) {
+        Ok(v) => string_equals(v.type_name, "positive_qty") && string_equals(v.text, "42"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_composite(row, 32) {
+        Ok(v) => string_equals(v.type_name, "demo_pair") && v.fields.len == 2,
+        Err(_) => false,
+    });
+    assert(match typed_row_get_extension(row, 33) {
+        Ok(v) => string_equals(v.codec_name, "citext_codec") && string_equals(v.text, "MiXeD"),
+        Err(_) => false,
+    });
+
+    assert(match typed_row_get_text_array(row, 34) {
+        Ok(v) => v.len == 3
+            && option_string_is(match vec.get(v, 0) { Some(x) => x, None => none_text() }, "alpha")
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && option_string_is(match vec.get(v, 2) { Some(x) => x, None => none_text() }, "beta"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_int_array(row, 35) {
+        Ok(v) => v.len == 3
+            && option_int_is(match vec.get(v, 0) { Some(x) => x, None => none_int() }, 7)
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && option_int_is(match vec.get(v, 2) { Some(x) => x, None => none_int() }, 9),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_uuid_array(row, 36) {
+        Ok(v) => v.len == 2 && option_string_is(match vec.get(v, 0) { Some(x) => x, None => none_text() }, "550e8400-e29b-41d4-a716-446655440000"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_timestamp_array(row, 37) {
+        Ok(v) => v.len == 2 && option_string_is(match vec.get(v, 0) { Some(x) => x, None => none_text() }, "2026-01-02 03:04:05"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_jsonb_array(row, 38) {
+        Ok(v) => v.len == 2 && option_string_is(match vec.get(v, 0) { Some(x) => x, None => none_text() }, "{\"k\":1}"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_text_array2d(row, 39) {
+        Ok(v) => v.len == 2,
+        Err(_) => false,
+    });
+    assert(match typed_row_get_int_array2d(row, 40) {
+        Ok(v) => v.len == 2,
+        Err(_) => false,
+    });
+
+    let fallback_enum: PgValue = DbNull();
+    let enum_value = match typed_row_value_at(row, 30) {
+        Ok(v) => v,
+        Err(_) => fallback_enum,
+    };
+    let fallback_domain: PgValue = DbNull();
+    let domain_value = match typed_row_value_at(row, 31) {
+        Ok(v) => v,
+        Err(_) => fallback_domain,
+    };
+    let fallback_composite: PgValue = DbNull();
+    let composite_value = match typed_row_value_at(row, 32) {
+        Ok(v) => v,
+        Err(_) => fallback_composite,
+    };
+
+    assert(match value_as_enum(enum_value) {
+        Some(v) => string_equals(v.label, "active"),
+        None => false,
+    });
+    assert(match value_as_domain(domain_value) {
+        Some(v) => string_equals(v.text, "42"),
+        None => false,
+    });
+    assert(match value_as_composite(composite_value) {
+        Some(v) => v.fields.len == 2,
+        None => false,
+    });
+}
+
+#[test]
+fn test_ptype_019_typed_accessors_failure_paths() -> () {
+    let row = ptype_019_fixture_row();
+
+    assert(match typed_row_get_inet(row, 999) {
+        Ok(_) => false,
+        Err(err) => string.contains(err, "column index out of bounds"),
+    });
+
+    assert(match typed_row_get_xml(row, 43) {
+        Ok(_) => false,
+        Err(err) => string_equals(err, "value is NULL"),
+    });
+
+    assert(match typed_row_get_int4_range(row, 0) {
+        Ok(_) => false,
+        Err(err) => string.contains(err, "expected int4range") && string.contains(err, "inet"),
+    });
+
+    assert(match typed_row_get_text_array(row, 23) {
+        Ok(_) => false,
+        Err(err) => string.contains(err, "expected text[]") && string.contains(err, "point"),
+    });
+
+    assert(match typed_row_get_extension(row, 30) {
+        Ok(_) => false,
+        Err(err) => string.contains(err, "expected extension") && string.contains(err, "enum"),
+    });
+
+    let fallback_value: PgValue = DbNull();
+    let non_enum = match typed_row_value_at(row, 0) {
+        Ok(v) => v,
+        Err(_) => fallback_value,
+    };
+    assert(match value_as_enum(non_enum) {
+        Some(_) => false,
+        None => true,
+    });
+}
+
+#[test]
+fn test_ptype_019_existing_getters_are_backward_compatible() -> () {
+    let row = ptype_019_fixture_row();
+
+    assert(match typed_row_get_int(row, 41) {
+        Ok(v) => v == 42,
+        Err(_) => false,
+    });
+    assert(match typed_row_get_text(row, 42) {
+        Ok(v) => string_equals(v, "legacy"),
+        Err(_) => false,
+    });
+}

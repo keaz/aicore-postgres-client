@@ -1,0 +1,105 @@
+module pg.tests.unit.pctrl_001;
+
+import std.buffer;
+import std.bytes;
+import std.string;
+import std.tls;
+import std.vec;
+import pg.client;
+import pg.codec;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn expect_ok_bool[T, E](raw: Result[T, E]) -> Bool {
+    match raw {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn is_closed_result[T](raw: Result[T, PgError]) -> Bool {
+    match raw {
+        Ok(_) => false,
+        Err(err) => match err {
+            Closed() => true,
+            _ => false,
+        },
+    }
+}
+
+fn is_protocol_message_result[T](raw: Result[T, PgError], expected: String) -> Bool {
+    match raw {
+        Ok(_) => false,
+        Err(err) => match err {
+            Protocol(message) => string_equals(message, expected),
+            _ => false,
+        },
+    }
+}
+
+fn frame_i32_at(frame: Bytes, offset: Int) -> Int {
+    let parser = buffer_from_bytes(frame);
+    match buf_seek(parser, offset) {
+        Ok(_) => match buf_read_i32_be(parser) {
+            Ok(v) => v,
+            Err(_) => 0,
+        },
+        Err(_) => 0,
+    }
+}
+
+fn stub_client(backend_pid: Int, backend_key: Int, closed: Bool) -> PgClient {
+    let parameters: Vec[PgParameterStatus] = vec.new_vec();
+    PgClient {
+        stream: byte_stream_from_tcp(0),
+        config: default_config(),
+        backend_pid: backend_pid,
+        backend_key: backend_key,
+        txn_status: 73,
+        parameters: parameters,
+        type_hints: empty_type_hints(),
+        extension_codecs: empty_extension_codecs(),
+        closed: closed,
+    }
+}
+
+#[test]
+fn test_pctrl_001_cancel_request_frame_encodes_wire_layout() -> () {
+    let raw = encode_cancel_request_message(43210, 98765);
+    assert(expect_ok_bool(raw));
+
+    let frame = match raw {
+        Ok(v) => v,
+        Err(_) => bytes.empty(),
+    };
+
+    assert(bytes.byte_len(frame) == 16);
+    assert(frame_i32_at(frame, 0) == 16);
+    assert(frame_i32_at(frame, 4) == 80877102);
+    assert(frame_i32_at(frame, 8) == 43210);
+    assert(frame_i32_at(frame, 12) == 98765);
+}
+
+#[test]
+fn test_pctrl_001_cancel_request_rejects_closed_client() -> () effects { io, net } capabilities { io, net } {
+    let raw = cancel_request(stub_client(123, 456, true));
+    assert(is_closed_result(raw));
+}
+
+#[test]
+fn test_pctrl_001_cancel_request_rejects_missing_backend_key_data() -> () effects { io, net } capabilities { io, net } {
+    let expected = "cancel request requires backend pid and backend key";
+
+    let missing_pid = cancel_request(stub_client(0, 456, false));
+    let missing_key = cancel_request(stub_client(123, 0, false));
+
+    let missing_pid_ok = is_protocol_message_result(missing_pid, expected);
+    let missing_key_ok = is_protocol_message_result(missing_key, expected);
+
+    assert(missing_pid_ok && missing_key_ok);
+}

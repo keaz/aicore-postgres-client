@@ -1,0 +1,16 @@
+{
+  "schema": "aic-test-replay-v1",
+  "replay_id": "cb8840c7ad459faf",
+  "path": "tests/integration",
+  "mode": "all",
+  "filter": "ptype_020",
+  "seed": 0,
+  "time_ms": "1767225600000",
+  "mock_no_real_io": false,
+  "mock_io_capture": false,
+  "trace_id": null,
+  "failed_cases": [
+    "tests/integration/ptype_020_live_tests.aic::test_live_ptype_020_temporal_and_network_binary_bind_roundtrip"
+  ],
+  "generated_at_ms": 1772645993119
+}

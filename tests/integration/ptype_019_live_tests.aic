@@ -1,0 +1,273 @@
+module pg.tests.integration.ptype_019_live;
+
+import std.io;
+import std.string;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_typed(err: PgError, fallback: PgClient) -> PgTypedQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgTypedQueryOutcome {
+        client: fallback,
+        result: empty_typed_result(),
+    }
+}
+
+fn panic_query(err: PgError, fallback: PgClient) -> PgQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: fallback,
+        result: empty_result(),
+    }
+}
+
+fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_execute(client: PgClient, sql: String) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query(err, client),
+    }
+}
+
+fn must_execute_typed(client: PgClient, sql: String) -> PgTypedQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute_typed(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_typed(err, client),
+    }
+}
+
+fn first_row(result: PgTypedResult) -> PgTypedRow {
+    match typed_result_row_at(result, 0) {
+        Ok(v) => v,
+        Err(_) => empty_typed_row(),
+    }
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn range_matches(value: PgRange, lower_text: String, upper_text: String) -> Bool {
+    if value.empty {
+        false
+    } else {
+        let lower_ok = match value.lower {
+            Inclusive(v) => string_equals(v, lower_text),
+            _ => false,
+        };
+        let upper_ok = match value.upper {
+            Exclusive(v) => string_equals(v, upper_text),
+            _ => false,
+        };
+        lower_ok && upper_ok
+    }
+}
+
+fn multirange_matches(value: Vec[PgRange]) -> Bool {
+    if value.len != 2 {
+        false
+    } else {
+        let first = match vec.get(value, 0) {
+            Some(v) => v,
+            None => PgRange {
+                empty: true,
+                lower: Unbounded(),
+                upper: Unbounded(),
+            },
+        };
+        let second = match vec.get(value, 1) {
+            Some(v) => v,
+            None => PgRange {
+                empty: true,
+                lower: Unbounded(),
+                upper: Unbounded(),
+            },
+        };
+        range_matches(first, "1", "10") && range_matches(second, "20", "30")
+    }
+}
+
+fn first_cell_as_int(result: PgResult) -> Int {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    let text = match cell {
+        Some(v) => v,
+        None => "0",
+    };
+    match string.parse_int(text) {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+#[test]
+fn test_live_ptype_019_typed_accessors_cover_remaining_families() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+
+    let scalar_array_sql = "SELECT '10.0.0.1'::inet, '10.0.0.0/24'::cidr, '08:00:2b:01:02:03'::macaddr, B'1010'::bit(4), B'101'::varbit, '<root attr=\"1\"/>'::xml, '$12.34'::money, to_tsvector('simple', 'fat rat'), to_tsquery('simple', 'fat & rat'), '03:04:05+05:30'::timetz, '1 day 02:03:04'::interval, ARRAY['alpha', NULL, 'beta']::text[], ARRAY[1, NULL, 3]::int4[], ARRAY['550e8400-e29b-41d4-a716-446655440000', NULL]::uuid[], ARRAY['2026-01-02 03:04:05'::timestamp, NULL]::timestamp[], ARRAY['{\"k\":1}'::jsonb, NULL::jsonb]::jsonb[], ARRAY[['r1c1', NULL],['r2c1', 'r2c2']]::text[][], ARRAY[[1, NULL],[2, 3]]::int4[][]";
+    let scalar_array = must_execute_typed(client, scalar_array_sql);
+    client = scalar_array.client;
+    let scalar_row = first_row(scalar_array.result);
+
+    if match typed_row_get_inet(scalar_row, 0) { Ok(v) => string_equals(v, "10.0.0.1"), Err(_) => false } { () } else { panic("ptype-019 inet getter mismatch"); };
+    if match typed_row_get_cidr(scalar_row, 1) { Ok(v) => string_equals(v, "10.0.0.0/24"), Err(_) => false } { () } else { panic("ptype-019 cidr getter mismatch"); };
+    if match typed_row_get_macaddr(scalar_row, 2) { Ok(v) => string_equals(v, "08:00:2b:01:02:03"), Err(_) => false } { () } else { panic("ptype-019 macaddr getter mismatch"); };
+    if match typed_row_get_bit(scalar_row, 3) { Ok(v) => string_equals(v, "1010"), Err(_) => false } { () } else { panic("ptype-019 bit getter mismatch"); };
+    if match typed_row_get_varbit(scalar_row, 4) { Ok(v) => string_equals(v, "101"), Err(_) => false } { () } else { panic("ptype-019 varbit getter mismatch"); };
+    if match typed_row_get_xml(scalar_row, 5) { Ok(v) => string.contains(v, "root"), Err(_) => false } { () } else { panic("ptype-019 xml getter mismatch"); };
+    if match typed_row_get_money(scalar_row, 6) { Ok(v) => string.contains(v, "12.34"), Err(_) => false } { () } else { panic("ptype-019 money getter mismatch"); };
+    if match typed_row_get_tsvector(scalar_row, 7) { Ok(v) => string.contains(v, "fat"), Err(_) => false } { () } else { panic("ptype-019 tsvector getter mismatch"); };
+    if match typed_row_get_tsquery(scalar_row, 8) { Ok(v) => string.contains(v, "fat"), Err(_) => false } { () } else { panic("ptype-019 tsquery getter mismatch"); };
+    if match typed_row_get_timetz(scalar_row, 9) { Ok(v) => string.contains(v, "+05:30"), Err(_) => false } { () } else { panic("ptype-019 timetz getter mismatch"); };
+    if match typed_row_get_interval(scalar_row, 10) { Ok(v) => string.contains(v, "1 day"), Err(_) => false } { () } else { panic("ptype-019 interval getter mismatch"); };
+
+    if match typed_row_get_text_array(scalar_row, 11) {
+        Ok(v) => v.len == 3
+            && match vec.get(v, 0) { Some(x) => match x { Some(y) => string_equals(y, "alpha"), _ => false }, None => false }
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && match vec.get(v, 2) { Some(x) => match x { Some(y) => string_equals(y, "beta"), _ => false }, None => false },
+        Err(_) => false,
+    } { () } else { panic("ptype-019 text[] getter mismatch"); };
+
+    if match typed_row_get_int_array(scalar_row, 12) {
+        Ok(v) => v.len == 3
+            && match vec.get(v, 0) { Some(x) => match x { Some(y) => y == 1, _ => false }, None => false }
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && match vec.get(v, 2) { Some(x) => match x { Some(y) => y == 3, _ => false }, None => false },
+        Err(_) => false,
+    } { () } else { panic("ptype-019 int[] getter mismatch"); };
+
+    if match typed_row_get_uuid_array(scalar_row, 13) {
+        Ok(v) => v.len == 2
+            && match vec.get(v, 0) { Some(x) => match x { Some(y) => string_equals(y, "550e8400-e29b-41d4-a716-446655440000"), _ => false }, None => false },
+        Err(_) => false,
+    } { () } else { panic("ptype-019 uuid[] getter mismatch"); };
+
+    if match typed_row_get_timestamp_array(scalar_row, 14) {
+        Ok(v) => v.len == 2
+            && match vec.get(v, 0) { Some(x) => match x { Some(y) => string.contains(y, "2026-01-02"), _ => false }, None => false },
+        Err(_) => false,
+    } { () } else { panic("ptype-019 timestamp[] getter mismatch"); };
+
+    if match typed_row_get_jsonb_array(scalar_row, 15) {
+        Ok(v) => v.len == 2
+            && match vec.get(v, 0) { Some(x) => match x { Some(y) => string.contains(y, "\"k\""), _ => false }, None => false },
+        Err(_) => false,
+    } { () } else { panic("ptype-019 jsonb[] getter mismatch"); };
+
+    if match typed_row_get_text_array2d(scalar_row, 16) { Ok(v) => v.len == 2, Err(_) => false } { () } else { panic("ptype-019 text[][] getter mismatch"); };
+    if match typed_row_get_int_array2d(scalar_row, 17) { Ok(v) => v.len == 2, Err(_) => false } { () } else { panic("ptype-019 int[][] getter mismatch"); };
+
+    let range_geo_sql = "SELECT '[1,10)'::int4range, '[1,10)'::int8range, '[1,10)'::numrange, '[2026-01-02 03:04:05,2026-01-03 03:04:05)'::tsrange, '[2026-01-02 03:04:05+00,2026-01-03 03:04:05+00)'::tstzrange, '[2026-01-02,2026-01-10)'::daterange, '{[1,10),[20,30)}'::int4multirange, '{[1,10),[20,30)}'::int8multirange, '{[1,10),[20,30)}'::nummultirange, '{[2026-01-02 03:04:05,2026-01-03 03:04:05)}'::tsmultirange, '{[2026-01-02 03:04:05+00,2026-01-03 03:04:05+00)}'::tstzmultirange, '{[2026-01-02,2026-01-10)}'::datemultirange, point(1,2), '{1,-1,0}'::line, '[(1,2),(3,4)]'::lseg, '(3,4),(1,2)'::box, '[(1,2),(3,4),(5,6)]'::path, '((1,2),(3,4),(5,6))'::polygon, '<(1,2),3>'::circle";
+    let range_geo = must_execute_typed(client, range_geo_sql);
+    client = range_geo.client;
+    let range_geo_row = first_row(range_geo.result);
+
+    if match typed_row_get_int4_range(range_geo_row, 0) { Ok(v) => range_matches(v, "1", "10"), Err(_) => false } { () } else { panic("ptype-019 int4range getter mismatch"); };
+    if match typed_row_get_int8_range(range_geo_row, 1) { Ok(v) => range_matches(v, "1", "10"), Err(_) => false } { () } else { panic("ptype-019 int8range getter mismatch"); };
+    if match typed_row_get_num_range(range_geo_row, 2) { Ok(v) => range_matches(v, "1", "10"), Err(_) => false } { () } else { panic("ptype-019 numrange getter mismatch"); };
+    if match typed_row_get_ts_range(range_geo_row, 3) { Ok(v) => !v.empty, Err(_) => false } { () } else { panic("ptype-019 tsrange getter mismatch"); };
+    if match typed_row_get_tstz_range(range_geo_row, 4) { Ok(v) => !v.empty, Err(_) => false } { () } else { panic("ptype-019 tstzrange getter mismatch"); };
+    if match typed_row_get_date_range(range_geo_row, 5) { Ok(v) => !v.empty, Err(_) => false } { () } else { panic("ptype-019 daterange getter mismatch"); };
+
+    if match typed_row_get_int4_multirange(range_geo_row, 6) { Ok(v) => multirange_matches(v), Err(_) => false } { () } else { panic("ptype-019 int4multirange getter mismatch"); };
+    if match typed_row_get_int8_multirange(range_geo_row, 7) { Ok(v) => multirange_matches(v), Err(_) => false } { () } else { panic("ptype-019 int8multirange getter mismatch"); };
+    if match typed_row_get_num_multirange(range_geo_row, 8) { Ok(v) => multirange_matches(v), Err(_) => false } { () } else { panic("ptype-019 nummultirange getter mismatch"); };
+    if match typed_row_get_ts_multirange(range_geo_row, 9) { Ok(v) => v.len == 1, Err(_) => false } { () } else { panic("ptype-019 tsmultirange getter mismatch"); };
+    if match typed_row_get_tstz_multirange(range_geo_row, 10) { Ok(v) => v.len == 1, Err(_) => false } { () } else { panic("ptype-019 tstzmultirange getter mismatch"); };
+    if match typed_row_get_date_multirange(range_geo_row, 11) { Ok(v) => v.len == 1, Err(_) => false } { () } else { panic("ptype-019 datemultirange getter mismatch"); };
+
+    if match typed_row_get_point(range_geo_row, 12) { Ok(v) => v.x == 1.0 && v.y == 2.0, Err(_) => false } { () } else { panic("ptype-019 point getter mismatch"); };
+    if match typed_row_get_line(range_geo_row, 13) { Ok(v) => v.a == 1.0 && v.b == -1.0 && v.c == 0.0, Err(_) => false } { () } else { panic("ptype-019 line getter mismatch"); };
+    if match typed_row_get_lseg(range_geo_row, 14) { Ok(v) => v.p1.x == 1.0 && v.p2.y == 4.0, Err(_) => false } { () } else { panic("ptype-019 lseg getter mismatch"); };
+    if match typed_row_get_box(range_geo_row, 15) { Ok(v) => v.high.x == 3.0 && v.low.y == 2.0, Err(_) => false } { () } else { panic("ptype-019 box getter mismatch"); };
+    if match typed_row_get_path(range_geo_row, 16) { Ok(v) => v.points.len == 3, Err(_) => false } { () } else { panic("ptype-019 path getter mismatch"); };
+    if match typed_row_get_polygon(range_geo_row, 17) { Ok(v) => v.points.len == 3, Err(_) => false } { () } else { panic("ptype-019 polygon getter mismatch"); };
+    if match typed_row_get_circle(range_geo_row, 18) { Ok(v) => v.center.x == 1.0 && v.radius == 3.0, Err(_) => false } { () } else { panic("ptype-019 circle getter mismatch"); };
+
+    let dropped_table = must_execute(client, "DROP TABLE IF EXISTS ptype_019_tmp");
+    client = dropped_table.client;
+    let dropped_enum = must_execute(client, "DROP TYPE IF EXISTS ptype_019_status_enum");
+    client = dropped_enum.client;
+    let dropped_domain = must_execute(client, "DROP DOMAIN IF EXISTS ptype_019_positive_qty");
+    client = dropped_domain.client;
+    let dropped_composite = must_execute(client, "DROP TYPE IF EXISTS ptype_019_pair");
+    client = dropped_composite.client;
+
+    let created_enum = must_execute(client, "CREATE TYPE ptype_019_status_enum AS ENUM ('active', 'inactive')");
+    client = created_enum.client;
+    let created_domain = must_execute(client, "CREATE DOMAIN ptype_019_positive_qty AS INT CHECK (VALUE > 0)");
+    client = created_domain.client;
+    let created_composite = must_execute(client, "CREATE TYPE ptype_019_pair AS (id INT, label TEXT)");
+    client = created_composite.client;
+
+    let ext_citext = must_execute(client, "CREATE EXTENSION IF NOT EXISTS citext");
+    client = ext_citext.client;
+    let ext_hstore = must_execute(client, "CREATE EXTENSION IF NOT EXISTS hstore");
+    client = ext_hstore.client;
+
+    client = register_extension_codec_name(client, "citext_codec", "citext");
+    let hstore_oid_q = must_execute(client, "SELECT oid::int FROM pg_type WHERE typname = 'hstore' LIMIT 1");
+    client = hstore_oid_q.client;
+    let hstore_oid = first_cell_as_int(hstore_oid_q.result);
+    client = register_extension_codec_oid(client, "hstore_codec", hstore_oid);
+
+    let udt_ext_sql = "SELECT 'active'::ptype_019_status_enum, '42'::ptype_019_positive_qty, ROW(1, 'alpha')::ptype_019_pair, 'MiXeD'::citext, '\"k\"=>\"v\"'::hstore";
+    let udt_ext = must_execute_typed(client, udt_ext_sql);
+    client = udt_ext.client;
+    let udt_ext_row = first_row(udt_ext.result);
+
+    if match typed_row_get_enum(udt_ext_row, 0) { Ok(v) => string_equals(v.type_name, "ptype_019_status_enum") && string_equals(v.label, "active"), Err(_) => false } { () } else { panic("ptype-019 enum getter mismatch"); };
+    if match typed_row_get_int(udt_ext_row, 1) { Ok(v) => v == 42, Err(_) => false } { () } else { panic("ptype-019 domain column base-int getter mismatch"); };
+    if match typed_row_get_domain(udt_ext_row, 1) { Ok(_) => false, Err(err) => string.contains(err, "expected domain") && string.contains(err, "int") } { () } else { panic("ptype-019 domain getter should report base-type mismatch"); };
+    if match typed_row_get_composite(udt_ext_row, 2) { Ok(v) => string_equals(v.type_name, "ptype_019_pair") && v.fields.len == 2, Err(_) => false } { () } else { panic("ptype-019 composite getter mismatch"); };
+
+    if match typed_row_get_extension(udt_ext_row, 3) { Ok(v) => string_equals(v.codec_name, "citext_codec") && string_equals(v.text, "MiXeD"), Err(_) => false } { () } else { panic("ptype-019 citext getter mismatch"); };
+    if match typed_row_get_extension(udt_ext_row, 4) { Ok(v) => string_equals(v.codec_name, "hstore_codec") && string.contains(v.text, "k"), Err(_) => false } { () } else { panic("ptype-019 hstore getter mismatch"); };
+
+    let dropped_composite_end = must_execute(client, "DROP TYPE IF EXISTS ptype_019_pair");
+    client = dropped_composite_end.client;
+    let dropped_domain_end = must_execute(client, "DROP DOMAIN IF EXISTS ptype_019_positive_qty");
+    client = dropped_domain_end.client;
+    let dropped_enum_end = must_execute(client, "DROP TYPE IF EXISTS ptype_019_status_enum");
+    client = dropped_enum_end.client;
+
+    client = match close(client) {
+        Ok(next) => next,
+        Err(err) => panic_client(err, client),
+    };
+    let _closed_ok = client.closed;
+}

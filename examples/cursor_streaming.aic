@@ -1,0 +1,124 @@
+module pg.examples.cursor_streaming;
+
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+import std.io;
+import std.string;
+import std.vec;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_cursor_open(err: PgError) -> PgCursorOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    PgCursorOutcome {
+        client: must_connect(db_config()),
+        cursor: PgCursor {
+            name: "",
+            fetch_size: 1,
+            opened_transaction: false,
+        },
+    }
+}
+
+fn panic_cursor_fetch(err: PgError, cursor: PgCursor) -> PgCursorFetchOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    PgCursorFetchOutcome {
+        client: must_connect(db_config()),
+        cursor: cursor,
+        columns: vec.new_vec(),
+        rows: vec.new_vec(),
+        done: true,
+    }
+}
+
+fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_open_cursor(client: PgClient, name: String, sql: String, fetch_size: Int) -> PgCursorOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match open_cursor(client, name, sql, fetch_size) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_cursor_open(err),
+    }
+}
+
+fn must_fetch_cursor(client: PgClient, cursor: PgCursor) -> PgCursorFetchOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match fetch_cursor(client, cursor) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_cursor_fetch(err, cursor),
+    }
+}
+
+fn row_first_cell_as_int(row: PgRow) -> Int {
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    let text = match cell {
+        Some(v) => v,
+        None => "0",
+    };
+    match string.parse_int(text) {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+fn main() -> Int effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    let cfg = db_config();
+    let client0 = must_connect(cfg);
+    let opened = must_open_cursor(client0, "example_cursor_stream", "SELECT generate_series(1, 500) AS n", 100);
+
+    let mut client = opened.client;
+    let cursor = opened.cursor;
+    let mut total = 0;
+    let mut done = false;
+    while !done {
+        let fetched = must_fetch_cursor(client, cursor);
+        client = fetched.client;
+        total = total + fetched.rows.len;
+        if fetched.rows.len > 0 {
+            let first = match vec.get(fetched.rows, 0) {
+                Some(v) => v,
+                None => PgRow { values: vec.new_vec() },
+            };
+            let sample = row_first_cell_as_int(first);
+            println_str(string.format("chunk rows={0} first={1}", vec.append(vec.vec_of(string.int_to_string(fetched.rows.len)), vec.vec_of(string.int_to_string(sample)))));
+        } else {
+            ()
+        };
+        done = fetched.done;
+    };
+
+    println_str(string.format("total streamed rows: {0}", vec.vec_of(string.int_to_string(total))));
+    client = match close_cursor(client, cursor) {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+    client = match close(client) {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+    let _closed_ok = client.closed;
+    0
+}

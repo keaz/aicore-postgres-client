@@ -1,0 +1,2845 @@
+module pg.client;
+
+import std.buffer;
+import std.bytes;
+import std.net;
+import std.string;
+import std.time;
+import std.tls;
+import std.vec;
+import pg.auth;
+import pg.codec;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+pub struct PgClient {
+    pub stream: ByteStream,
+    pub config: PgConfig,
+    pub backend_pid: Int,
+    pub backend_key: Int,
+    pub txn_status: Int,
+    pub parameters: Vec[PgParameterStatus],
+    pub type_hints: Vec[PgTypeHint],
+    pub extension_codecs: Vec[PgExtensionCodec],
+    pub closed: Bool,
+}
+
+pub struct PgQueryOutcome {
+    pub client: PgClient,
+    pub result: PgResult,
+}
+
+pub struct PgTypedQueryOutcome {
+    pub client: PgClient,
+    pub result: PgTypedResult,
+}
+
+pub struct PgPrepareOutcome {
+    pub client: PgClient,
+    pub statement: PgPreparedStatement,
+}
+
+pub struct PgCursor {
+    pub name: String,
+    pub fetch_size: Int,
+    pub opened_transaction: Bool,
+}
+
+pub struct PgCursorOutcome {
+    pub client: PgClient,
+    pub cursor: PgCursor,
+}
+
+pub struct PgCursorFetchOutcome {
+    pub client: PgClient,
+    pub cursor: PgCursor,
+    pub columns: Vec[PgColumn],
+    pub rows: Vec[PgRow],
+    pub done: Bool,
+}
+
+pub struct PgCopyOut {
+    pub format: Int,
+    pub column_formats: Vec[Int],
+    pub done: Bool,
+}
+
+pub struct PgCopyOutStartOutcome {
+    pub client: PgClient,
+    pub copy: PgCopyOut,
+}
+
+pub struct PgCopyOutReadOutcome {
+    pub client: PgClient,
+    pub copy: PgCopyOut,
+    pub chunk: Bytes,
+    pub done: Bool,
+    pub command_tag: String,
+    pub affected_rows: Int,
+}
+
+pub struct PgCopyOutCollectOutcome {
+    pub client: PgClient,
+    pub copy: PgCopyOut,
+    pub data: Bytes,
+    pub command_tag: String,
+    pub affected_rows: Int,
+}
+
+pub struct PgCopyIn {
+    pub format: Int,
+    pub column_formats: Vec[Int],
+    pub finished: Bool,
+}
+
+pub struct PgCopyInStartOutcome {
+    pub client: PgClient,
+    pub copy: PgCopyIn,
+}
+
+pub struct PgCopyInWriteOutcome {
+    pub client: PgClient,
+    pub copy: PgCopyIn,
+}
+
+pub struct PgCopyInFailOutcome {
+    pub client: PgClient,
+    pub error: PgServerError,
+}
+
+struct PgCopyCompletion {
+    pub client: PgClient,
+    pub command_tag: String,
+    pub affected_rows: Int,
+}
+
+fn is_error[T](raw: Result[T, PgError]) -> Bool {
+    match raw {
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+fn error_of[T](raw: Result[T, PgError], fallback: PgError) -> PgError {
+    match raw {
+        Ok(_) => fallback,
+        Err(err) => err,
+    }
+}
+
+fn u8_to_int(value: UInt8) -> Int {
+    let mut out = 0;
+    let mut remaining = value;
+    while remaining > 0u8 {
+        remaining = remaining - 1u8;
+        out = out + 1;
+    };
+    out
+}
+
+fn i32_to_int(value: Int32) -> Int {
+    if value < 0i32 {
+        let mut out = 0;
+        let mut current: Int32 = 0i32;
+        while current > value {
+            current = current - 1i32;
+            out = out - 1;
+        };
+        out
+    } else {
+        let mut out = 0;
+        let mut current: Int32 = 0i32;
+        while current < value {
+            current = current + 1i32;
+            out = out + 1;
+        };
+        out
+    }
+}
+
+fn int_to_u8(value: Int) -> Option[UInt8] {
+    if value < 0 || value > 255 {
+        None()
+    } else {
+        let mut out: UInt8 = 0u8;
+        let mut remaining = value;
+        while remaining > 0 {
+            out = out + 1u8;
+            remaining = remaining - 1;
+        };
+        Some(out)
+    }
+}
+
+fn bytes_to_int_values(data: Bytes) -> Vec[Int] {
+    let raw = bytes.to_byte_values(data);
+    let mut out: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    while i < raw.len {
+        let value = match vec.get(raw, i) {
+            Some(v) => u8_to_int(v),
+            None => 0,
+        };
+        out = vec.push(out, value);
+        i = i + 1;
+    };
+    out
+}
+
+fn fallback_client(config: PgConfig, stream: ByteStream) -> PgClient {
+    PgClient {
+        stream: stream,
+        config: config,
+        backend_pid: 0,
+        backend_key: 0,
+        txn_status: 73,
+        parameters: empty_parameter_statuses(),
+        type_hints: empty_type_hints(),
+        extension_codecs: empty_extension_codecs(),
+        closed: false,
+    }
+}
+
+fn fallback_query_outcome(client: PgClient) -> PgQueryOutcome {
+    PgQueryOutcome {
+        client: client,
+        result: empty_result(),
+    }
+}
+
+fn fallback_prepare_outcome(client: PgClient, name: String) -> PgPrepareOutcome {
+    PgPrepareOutcome {
+        client: client,
+        statement: empty_prepared_statement(name),
+    }
+}
+
+fn empty_parameter_status() -> PgParameterStatus {
+    PgParameterStatus {
+        key: "",
+        value: "",
+    }
+}
+
+fn empty_parameter_statuses() -> Vec[PgParameterStatus] {
+    let values: Vec[PgParameterStatus] = vec.new_vec();
+    values
+}
+
+fn empty_results() -> Vec[PgResult] {
+    let values: Vec[PgResult] = vec.new_vec();
+    values
+}
+
+fn empty_rows() -> Vec[PgRow] {
+    let values: Vec[PgRow] = vec.new_vec();
+    values
+}
+
+fn empty_option_string_values() -> Vec[Option[String]] {
+    let values: Vec[Option[String]] = vec.new_vec();
+    values
+}
+
+fn empty_string_values() -> Vec[String] {
+    let values: Vec[String] = vec.new_vec();
+    values
+}
+
+fn empty_int_values() -> Vec[Int] {
+    let values: Vec[Int] = vec.new_vec();
+    values
+}
+
+fn empty_copy_column_formats() -> Vec[Int] {
+    let values: Vec[Int] = vec.new_vec();
+    values
+}
+
+fn empty_columns() -> Vec[PgColumn] {
+    let values: Vec[PgColumn] = vec.new_vec();
+    values
+}
+
+fn empty_scram_server_first() -> ScramServerFirst {
+    ScramServerFirst {
+        raw: "",
+        nonce: "",
+        salt: bytes.empty(),
+        iterations: 0,
+    }
+}
+
+fn empty_scram_client_final() -> ScramClientFinal {
+    ScramClientFinal {
+        raw: "",
+        without_proof: "",
+        auth_message: "",
+        server_signature: bytes.empty(),
+    }
+}
+
+fn empty_row() -> PgRow {
+    PgRow {
+        values: empty_option_string_values(),
+    }
+}
+
+fn empty_copy_out() -> PgCopyOut {
+    PgCopyOut {
+        format: 0,
+        column_formats: empty_copy_column_formats(),
+        done: true,
+    }
+}
+
+fn empty_copy_in() -> PgCopyIn {
+    PgCopyIn {
+        format: 0,
+        column_formats: empty_copy_column_formats(),
+        finished: true,
+    }
+}
+
+fn ensure_open(client: PgClient) -> Result[PgClient, PgError] {
+    if client.closed {
+        Err(Closed())
+    } else {
+        Ok(client)
+    }
+}
+
+fn mark_closed(client: PgClient) -> PgClient {
+    PgClient {
+        stream: client.stream,
+        config: client.config,
+        backend_pid: client.backend_pid,
+        backend_key: client.backend_key,
+        txn_status: client.txn_status,
+        parameters: client.parameters,
+        type_hints: client.type_hints,
+        extension_codecs: client.extension_codecs,
+        closed: true,
+    }
+}
+
+fn client_with_parameter_status(client: PgClient, entry: PgParameterStatus) -> PgClient {
+    PgClient {
+        stream: client.stream,
+        config: client.config,
+        backend_pid: client.backend_pid,
+        backend_key: client.backend_key,
+        txn_status: client.txn_status,
+        parameters: vec.push(client.parameters, entry),
+        type_hints: client.type_hints,
+        extension_codecs: client.extension_codecs,
+        closed: client.closed,
+    }
+}
+
+fn client_with_txn_status(client: PgClient, txn_status: Int) -> PgClient {
+    PgClient {
+        stream: client.stream,
+        config: client.config,
+        backend_pid: client.backend_pid,
+        backend_key: client.backend_key,
+        txn_status: txn_status,
+        parameters: client.parameters,
+        type_hints: client.type_hints,
+        extension_codecs: client.extension_codecs,
+        closed: client.closed,
+    }
+}
+
+fn copy_completion_to_query_outcome(completion: PgCopyCompletion) -> PgQueryOutcome {
+    PgQueryOutcome {
+        client: completion.client,
+        result: PgResult {
+            command_tag: completion.command_tag,
+            affected_rows: completion.affected_rows,
+            columns: empty_columns(),
+            rows: empty_rows(),
+        },
+    }
+}
+
+fn close_stream_and_mark_closed(client: PgClient) -> Result[PgClient, PgError] effects { net } capabilities { net } {
+    match byte_stream_close(client.stream) {
+        Ok(_) => Ok(mark_closed(client)),
+        Err(err) => Err(from_stream(err)),
+    }
+}
+
+fn tag_empty_query_response() -> Int { 73 }
+
+fn is_startup_ignorable_tag(tag: Int) -> Bool {
+    tag == tag_notice_response()
+}
+
+fn is_query_ignorable_tag(tag: Int) -> Bool {
+    tag == tag_notice_response()
+        || tag == tag_parse_complete()
+        || tag == tag_bind_complete()
+        || tag == tag_close_complete()
+        || tag == tag_no_data()
+        || tag == tag_parameter_description()
+        || tag == tag_empty_query_response()
+}
+
+fn is_prepare_ignorable_tag(tag: Int) -> Bool {
+    tag == tag_notice_response()
+        || tag == tag_parse_complete()
+        || tag == tag_bind_complete()
+        || tag == tag_close_complete()
+        || tag == tag_no_data()
+}
+
+fn unexpected_tag_error(context: String, tag: Int) -> PgError {
+    protocol_error(string.format(
+        "{0}: unexpected message {1}",
+        vec.append(vec.vec_of(context), vec.vec_of(format_tag(tag))),
+    ))
+}
+
+fn last_result_or_empty(results: Vec[PgResult]) -> PgResult {
+    if results.len == 0 {
+        empty_result()
+    } else {
+        match vec.get(results, results.len - 1) {
+            Some(value) => value,
+            None => empty_result(),
+        }
+    }
+}
+
+fn client_concat2(a: String, b: String) -> String {
+    string.format("{0}{1}", vec.append(vec.vec_of(a), vec.vec_of(b)))
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn cursor_name_byte_allowed(byte_value: Int) -> Bool {
+    (byte_value >= 65 && byte_value <= 90)
+        || (byte_value >= 97 && byte_value <= 122)
+        || (byte_value >= 48 && byte_value <= 57)
+        || byte_value == 95
+}
+
+fn cursor_name_starts_with_digit(name: String) -> Bool {
+    let raw = bytes_to_int_values(bytes.from_string(name));
+    if raw.len == 0 {
+        false
+    } else {
+        let first = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => -1,
+        };
+        first >= 48 && first <= 57
+    }
+}
+
+fn cursor_name_is_valid(name: String) -> Bool {
+    let trimmed = string.trim(name);
+    if string.len(trimmed) == 0 || string.len(trimmed) > 63 || cursor_name_starts_with_digit(trimmed) {
+        false
+    } else {
+        let raw = bytes_to_int_values(bytes.from_string(trimmed));
+        let mut ok = true;
+        let mut i = 0;
+        while i < raw.len && ok {
+            let byte_value = match vec.get(raw, i) {
+                Some(v) => v,
+                None => -1,
+            };
+            if cursor_name_byte_allowed(byte_value) {
+                ok = ok;
+            } else {
+                ok = false;
+            };
+            i = i + 1;
+        };
+        ok
+    }
+}
+
+fn int_values_contains(values: Vec[Int], needle: Int) -> Bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < values.len && !found {
+        let value = match vec.get(values, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        if value == needle {
+            found = true;
+        } else {
+            i = i + 1;
+        };
+    };
+    found
+}
+
+fn type_hints_contains_oid(hints: Vec[PgTypeHint], oid: Int) -> Bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < hints.len && !found {
+        let hint = match vec.get(hints, i) {
+            Some(v) => v,
+            None => PgTypeHint {
+                oid: 0,
+                type_name: "",
+                kind: OtherType(),
+                domain_base_oid: 0,
+            },
+        };
+        if hint.oid == oid {
+            found = true;
+        } else {
+            i = i + 1;
+        };
+    };
+    found
+}
+
+fn collect_missing_type_oids(results: Vec[PgResult], hints: Vec[PgTypeHint]) -> Vec[Int] {
+    let mut out: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    while i < results.len {
+        let result = match vec.get(results, i) {
+            Some(v) => v,
+            None => empty_result(),
+        };
+        let mut j = 0;
+        while j < result.columns.len {
+            let column = match vec.get(result.columns, j) {
+                Some(v) => v,
+                None => fallback_column(),
+            };
+            if column.type_oid > 0
+                && pg_is_text_format(column.format_code)
+                && !pg_is_builtin_type_oid(column.type_oid)
+                && !type_hints_contains_oid(hints, column.type_oid)
+                && !int_values_contains(out, column.type_oid) {
+                out = vec.push(out, column.type_oid);
+            } else {
+                out = out;
+            };
+            j = j + 1;
+        };
+        i = i + 1;
+    };
+    out
+}
+
+fn build_type_hint_lookup_sql(oids: Vec[Int]) -> String {
+    let mut list = "";
+    let mut i = 0;
+    while i < oids.len {
+        if i > 0 {
+            list = client_concat2(list, ",");
+        } else {
+            list = list;
+        };
+        let oid = match vec.get(oids, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        list = client_concat2(list, string.int_to_string(oid));
+        i = i + 1;
+    };
+    client_concat2(
+        "SELECT oid::text, typname, typtype, typbasetype::text FROM pg_type WHERE oid IN (",
+        client_concat2(list, ")")
+    )
+}
+
+fn row_cell_text(row: PgRow, index: Int) -> String {
+    let value: Option[String] = match vec.get(row.values, index) {
+        Some(v) => v,
+        None => None(),
+    };
+    let text: String = match value {
+        Some(v) => v,
+        None => "",
+    };
+    text
+}
+
+fn parse_int_or_zero(value: String) -> Int {
+    match string.parse_int(string.trim(value)) {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+fn parse_type_hint_kind(value: String) -> PgTypeHintKind {
+    let low = string.to_lower(string.trim(value));
+    if string_equals(low, "e") {
+        EnumType()
+    } else if string_equals(low, "d") {
+        DomainType()
+    } else if string_equals(low, "c") {
+        CompositeType()
+    } else {
+        OtherType()
+    }
+}
+
+fn should_keep_type_hint(kind: PgTypeHintKind) -> Bool {
+    match kind {
+        EnumType() => true,
+        DomainType() => true,
+        CompositeType() => true,
+        OtherType() => true,
+    }
+}
+
+fn parse_type_hints_from_result(result: PgResult) -> Vec[PgTypeHint] {
+    let mut hints: Vec[PgTypeHint] = vec.new_vec();
+    let mut i = 0;
+    while i < result.rows.len {
+        let row = match vec.get(result.rows, i) {
+            Some(v) => v,
+            None => empty_row(),
+        };
+        let oid = parse_int_or_zero(row_cell_text(row, 0));
+        let type_name = row_cell_text(row, 1);
+        let kind = parse_type_hint_kind(row_cell_text(row, 2));
+        let domain_base_oid = parse_int_or_zero(row_cell_text(row, 3));
+        if oid > 0 && should_keep_type_hint(kind) {
+            hints = vec.push(hints, PgTypeHint {
+                oid: oid,
+                type_name: type_name,
+                kind: kind,
+                domain_base_oid: domain_base_oid,
+            });
+        } else {
+            hints = hints;
+        };
+        i = i + 1;
+    };
+    hints
+}
+
+fn merge_type_hints(existing: Vec[PgTypeHint], incoming: Vec[PgTypeHint]) -> Vec[PgTypeHint] {
+    let mut merged = existing;
+    let mut i = 0;
+    while i < incoming.len {
+        let hint = match vec.get(incoming, i) {
+            Some(v) => v,
+            None => PgTypeHint {
+                oid: 0,
+                type_name: "",
+                kind: OtherType(),
+                domain_base_oid: 0,
+            },
+        };
+        if hint.oid > 0 && !type_hints_contains_oid(merged, hint.oid) {
+            merged = vec.push(merged, hint);
+        } else {
+            merged = merged;
+        };
+        i = i + 1;
+    };
+    merged
+}
+
+fn fallback_column() -> PgColumn {
+    PgColumn {
+        name: "",
+        table_oid: 0,
+        attr_number: 0,
+        type_oid: 0,
+        type_size: 0,
+        type_modifier: 0,
+        format_code: 0,
+    }
+}
+
+fn client_with_type_hints(client: PgClient, hints: Vec[PgTypeHint]) -> PgClient {
+    PgClient {
+        stream: client.stream,
+        config: client.config,
+        backend_pid: client.backend_pid,
+        backend_key: client.backend_key,
+        txn_status: client.txn_status,
+        parameters: client.parameters,
+        type_hints: hints,
+        extension_codecs: client.extension_codecs,
+        closed: client.closed,
+    }
+}
+
+fn client_with_extension_codecs(client: PgClient, codecs: Vec[PgExtensionCodec]) -> PgClient {
+    PgClient {
+        stream: client.stream,
+        config: client.config,
+        backend_pid: client.backend_pid,
+        backend_key: client.backend_key,
+        txn_status: client.txn_status,
+        parameters: client.parameters,
+        type_hints: client.type_hints,
+        extension_codecs: codecs,
+        closed: client.closed,
+    }
+}
+
+pub fn register_extension_codec_oid(client: PgClient, codec_name: String, type_oid: Int) -> PgClient {
+    client_with_extension_codecs(
+        client,
+        register_extension_codec_by_oid(client.extension_codecs, codec_name, type_oid),
+    )
+}
+
+pub fn register_extension_codec_name(client: PgClient, codec_name: String, type_name: String) -> PgClient {
+    client_with_extension_codecs(
+        client,
+        register_extension_codec_by_name(client.extension_codecs, codec_name, type_name),
+    )
+}
+
+fn typed_client_after_hint_query(outcome: PgQueryOutcome) -> PgClient {
+    let parsed = parse_type_hints_from_result(outcome.result);
+    let merged = merge_type_hints(outcome.client.type_hints, parsed);
+    client_with_type_hints(outcome.client, merged)
+}
+
+fn ensure_type_hints_for_results(client: PgClient, results: Vec[PgResult]) -> PgClient effects { net, time } capabilities { net, time } {
+    let missing = collect_missing_type_oids(results, client.type_hints);
+    if missing.len == 0 {
+        client
+    } else {
+        let sql = build_type_hint_lookup_sql(missing);
+        match simple_query(client, sql) {
+            Ok(outcome) => typed_client_after_hint_query(outcome),
+            Err(_) => client,
+        }
+    }
+}
+
+fn typed_results_from_raw_with_hints(raw_results: Vec[PgResult], hints: Vec[PgTypeHint]) -> Vec[PgTypedResult] {
+    let mut out: Vec[PgTypedResult] = vec.new_vec();
+    let mut i = 0;
+    while i < raw_results.len {
+        let result = match vec.get(raw_results, i) {
+            Some(v) => v,
+            None => empty_result(),
+        };
+        out = vec.push(out, result_to_typed_with_hints(result, hints));
+        i = i + 1;
+    };
+    out
+}
+
+fn typed_results_from_raw_with_hints_and_codecs(raw_results: Vec[PgResult], hints: Vec[PgTypeHint], codecs: Vec[PgExtensionCodec]) -> Vec[PgTypedResult] {
+    let mut out: Vec[PgTypedResult] = vec.new_vec();
+    let mut i = 0;
+    while i < raw_results.len {
+        let result = match vec.get(raw_results, i) {
+            Some(v) => v,
+            None => empty_result(),
+        };
+        out = vec.push(out, result_to_typed_with_hints_and_codecs(result, hints, codecs));
+        i = i + 1;
+    };
+    out
+}
+
+fn typed_results_from_raw(raw_results: Vec[PgResult]) -> Vec[PgTypedResult] {
+    typed_results_from_raw_with_hints(raw_results, empty_type_hints())
+}
+
+fn last_typed_result_or_empty(results: Vec[PgTypedResult]) -> PgTypedResult {
+    if results.len == 0 {
+        empty_typed_result()
+    } else {
+        match vec.get(results, results.len - 1) {
+            Some(value) => value,
+            None => empty_typed_result(),
+        }
+    }
+}
+
+fn typed_query_outcome_from_batch(batch: PgBatchQueryOutcome[PgClient]) -> PgTypedQueryOutcome effects { net, time } capabilities { net, time } {
+    let client_with_hints = ensure_type_hints_for_results(batch.client, batch.results);
+    let typed_results = typed_results_from_raw_with_hints_and_codecs(
+        batch.results,
+        client_with_hints.type_hints,
+        client_with_hints.extension_codecs,
+    );
+    PgTypedQueryOutcome {
+        client: client_with_hints,
+        result: last_typed_result_or_empty(typed_results),
+    }
+}
+
+pub fn connect(config: PgConfig) -> Result[PgClient, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    let normalized = normalize(config);
+    if is_error(normalized) {
+        Err(error_of(normalized, config_error("invalid configuration")))
+    } else {
+        let cfg = match normalized {
+            Ok(v) => v,
+            Err(_) => default_config(),
+        };
+        connect_with_config(cfg)
+    }
+}
+
+fn connect_with_config(cfg: PgConfig) -> Result[PgClient, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    let addr = address(cfg);
+    match tcp_connect(addr, cfg.connect_timeout_ms) {
+        Ok(handle) => connect_with_tcp(cfg, handle),
+        Err(err) => Err(from_net(err)),
+    }
+}
+
+fn connect_with_tcp(cfg: PgConfig, handle: Int) -> Result[PgClient, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    match open_stream(handle, cfg) {
+        Ok(stream) => send_startup(cfg, stream),
+        Err(err) => Err(err),
+    }
+}
+
+fn send_startup(cfg: PgConfig, stream: ByteStream) -> Result[PgClient, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    match encode_startup_message(cfg.user, cfg.database, cfg.application_name) {
+        Ok(startup) => send_startup_after_encode(cfg, stream, startup),
+        Err(err) => Err(err),
+    }
+}
+
+fn send_startup_after_encode(cfg: PgConfig, stream: ByteStream, startup: Bytes) -> Result[PgClient, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    let sent = send_frame(stream, cfg.io_timeout_ms, startup);
+    if is_error(sent) {
+        Err(error_of(sent, protocol_error("startup frame send failed")))
+    } else {
+        finish_startup(fallback_client(cfg, stream))
+    }
+}
+
+pub fn close(client: PgClient) -> Result[PgClient, PgError] effects { net } capabilities { net } {
+    if client.closed {
+        Ok(client)
+    } else {
+        let term = encode_terminate_message();
+        if is_error(term) {
+            close_stream_and_mark_closed(client)
+        } else {
+            let frame = match term {
+                Ok(v) => v,
+                Err(_) => bytes.empty(),
+            };
+            let ignored_send = send_frame(client.stream, client.config.io_timeout_ms, frame);
+            let _ignored_ok = !is_error(ignored_send);
+            close_stream_and_mark_closed(client)
+        }
+    }
+}
+
+pub fn simple_query(client: PgClient, sql: String) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Ok(open_client) => match simple_query_batch(open_client, sql) {
+            Ok(batch) => Ok(PgQueryOutcome {
+                client: batch.client,
+                result: last_result_or_empty(batch.results),
+            }),
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn simple_query_typed(client: PgClient, sql: String) -> Result[PgTypedQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Ok(open_client) => match simple_query_batch(open_client, sql) {
+            Ok(batch) => Ok(typed_query_outcome_from_batch(batch)),
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn simple_query_batch(client: PgClient, sql: String) -> Result[PgBatchQueryOutcome[PgClient], PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Ok(open_client) => match encode_query_message(sql) {
+            Ok(payload) => simple_query_batch_after_encode(open_client, payload),
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn execute_simple(client: PgClient, sql: String) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    simple_query(client, sql)
+}
+
+pub fn execute_simple_typed(client: PgClient, sql: String) -> Result[PgTypedQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    simple_query_typed(client, sql)
+}
+
+pub fn execute_simple_batch(client: PgClient, sql: String) -> Result[PgBatchQueryOutcome[PgClient], PgError] effects { net, time } capabilities { net, time } {
+    simple_query_batch(client, sql)
+}
+
+fn simple_query_batch_after_encode(client: PgClient, payload: Bytes) -> Result[PgBatchQueryOutcome[PgClient], PgError] effects { net, time } capabilities { net, time } {
+    let sent = send_frame(client.stream, client.config.io_timeout_ms, payload);
+    if is_error(sent) {
+        Err(error_of(sent, protocol_error("query frame send failed")))
+    } else {
+        read_query_response_batch(client)
+    }
+}
+
+pub fn execute(client: PgClient, sql: String) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Ok(open_client) => simple_query(open_client, sql),
+        Err(err) => Err(err),
+    }
+}
+
+pub fn execute_typed(client: PgClient, sql: String) -> Result[PgTypedQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    simple_query_typed(client, sql)
+}
+
+pub fn execute_batch(client: PgClient, sql: String) -> Result[PgBatchQueryOutcome[PgClient], PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Ok(open_client) => simple_query_batch(open_client, sql),
+        Err(err) => Err(err),
+    }
+}
+
+pub fn begin(client: PgClient) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Ok(open_client) => match simple_query(open_client, "BEGIN") {
+            Ok(outcome) => Ok(outcome.client),
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn commit(client: PgClient) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Ok(open_client) => match simple_query(open_client, "COMMIT") {
+            Ok(outcome) => Ok(outcome.client),
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn rollback(client: PgClient) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Ok(open_client) => match simple_query(open_client, "ROLLBACK") {
+            Ok(outcome) => Ok(outcome.client),
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+fn savepoint_name_is_valid(name: String) -> Bool {
+    cursor_name_is_valid(name)
+}
+
+pub fn savepoint(client: PgClient, name: String) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    if !savepoint_name_is_valid(name) {
+        Err(config_error("invalid savepoint name: use letters, digits, underscore, max 63 chars, no leading digit"))
+    } else {
+        let sql = client_concat2("SAVEPOINT ", name);
+        match simple_query(client, sql) {
+            Ok(outcome) => Ok(outcome.client),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+pub fn rollback_to_savepoint(client: PgClient, name: String) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    if !savepoint_name_is_valid(name) {
+        Err(config_error("invalid savepoint name: use letters, digits, underscore, max 63 chars, no leading digit"))
+    } else {
+        let sql = client_concat2("ROLLBACK TO SAVEPOINT ", name);
+        match simple_query(client, sql) {
+            Ok(outcome) => Ok(outcome.client),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+pub fn release_savepoint(client: PgClient, name: String) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    if !savepoint_name_is_valid(name) {
+        Err(config_error("invalid savepoint name: use letters, digits, underscore, max 63 chars, no leading digit"))
+    } else {
+        let sql = client_concat2("RELEASE SAVEPOINT ", name);
+        match simple_query(client, sql) {
+            Ok(outcome) => Ok(outcome.client),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+fn rollback_after_with_transaction_error(client: PgClient, query_error: PgError) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match rollback(client) {
+        Ok(_) => Err(query_error),
+        Err(_) => Err(query_error),
+    }
+}
+
+fn rollback_after_with_transaction_typed_error(client: PgClient, query_error: PgError) -> Result[PgTypedQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match rollback(client) {
+        Ok(_) => Err(query_error),
+        Err(_) => Err(query_error),
+    }
+}
+
+fn commit_with_transaction_result(client: PgClient, result: PgResult) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match commit(client) {
+        Ok(next) => Ok(PgQueryOutcome {
+            client: next,
+            result: result,
+        }),
+        Err(commit_err) => rollback_after_with_transaction_error(client, commit_err),
+    }
+}
+
+fn commit_with_transaction_typed_result(client: PgClient, result: PgTypedResult) -> Result[PgTypedQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match commit(client) {
+        Ok(next) => Ok(PgTypedQueryOutcome {
+            client: next,
+            result: result,
+        }),
+        Err(commit_err) => rollback_after_with_transaction_typed_error(client, commit_err),
+    }
+}
+
+pub fn with_transaction_simple(client: PgClient, sql: String) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match begin(client) {
+        Err(err) => Err(err),
+        Ok(started) => match simple_query(started, sql) {
+            Ok(outcome) => commit_with_transaction_result(outcome.client, outcome.result),
+            Err(err) => rollback_after_with_transaction_error(started, err),
+        },
+    }
+}
+
+pub fn with_transaction_simple_typed(client: PgClient, sql: String) -> Result[PgTypedQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match begin(client) {
+        Err(err) => Err(err),
+        Ok(started) => match simple_query_typed(started, sql) {
+            Ok(outcome) => commit_with_transaction_typed_result(outcome.client, outcome.result),
+            Err(err) => rollback_after_with_transaction_typed_error(started, err),
+        },
+    }
+}
+
+fn sql_escape_single_quotes(value: String) -> String {
+    let parts = string.split(value, "'");
+    let mut out = "";
+    let mut i = 0;
+    while i < parts.len {
+        let part = match vec.get(parts, i) {
+            Some(v) => v,
+            None => "",
+        };
+        out = client_concat2(out, part);
+        if i + 1 < parts.len {
+            out = client_concat2(out, "''");
+        } else {
+            out = out;
+        };
+        i = i + 1;
+    };
+    out
+}
+
+fn sql_quote_literal(value: String) -> String {
+    client_concat2(
+        client_concat2("'", sql_escape_single_quotes(value)),
+        "'"
+    )
+}
+
+fn session_parameter_key_is_valid(key: String) -> Bool {
+    cursor_name_is_valid(key)
+}
+
+pub fn set_session_parameter(client: PgClient, key: String, value: String) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    if !session_parameter_key_is_valid(key) {
+        Err(config_error("invalid session parameter name"))
+    } else {
+        let sql = client_concat2(
+            client_concat2(client_concat2("SET ", key), " = "),
+            sql_quote_literal(value)
+        );
+        match simple_query(client, sql) {
+            Ok(outcome) => Ok(outcome.client),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+pub fn show_session_parameter(client: PgClient, key: String) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    if !session_parameter_key_is_valid(key) {
+        Err(config_error("invalid session parameter name"))
+    } else {
+        simple_query(client, client_concat2("SHOW ", key))
+    }
+}
+
+pub fn set_statement_timeout_ms(client: PgClient, timeout_ms: Int) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    if timeout_ms < 0 {
+        Err(config_error("statement_timeout must be non-negative"))
+    } else {
+        set_session_parameter(client, "statement_timeout", string.int_to_string(timeout_ms))
+    }
+}
+
+pub fn set_application_name(client: PgClient, value: String) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    set_session_parameter(client, "application_name", value)
+}
+
+fn join_search_path_values(values: Vec[String]) -> String {
+    let mut out = "";
+    let mut i = 0;
+    while i < values.len {
+        if i > 0 {
+            out = client_concat2(out, ",");
+        } else {
+            out = out;
+        };
+        let part = match vec.get(values, i) {
+            Some(v) => string.trim(v),
+            None => "",
+        };
+        out = client_concat2(out, part);
+        i = i + 1;
+    };
+    out
+}
+
+pub fn set_search_path(client: PgClient, schema_names: Vec[String]) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    if schema_names.len == 0 {
+        Err(config_error("search_path requires at least one schema"))
+    } else {
+        set_session_parameter(client, "search_path", join_search_path_values(schema_names))
+    }
+}
+
+fn begin_for_cursor_if_needed(client: PgClient) -> Result[PgCursorOutcome, PgError] effects { net, time } capabilities { net, time } {
+    if client.txn_status == 73 {
+        match begin(client) {
+            Ok(next) => Ok(PgCursorOutcome {
+                client: next,
+                cursor: PgCursor {
+                    name: "",
+                    fetch_size: 0,
+                    opened_transaction: true,
+                },
+            }),
+            Err(err) => Err(err),
+        }
+    } else {
+        Ok(PgCursorOutcome {
+            client: client,
+            cursor: PgCursor {
+                name: "",
+                fetch_size: 0,
+                opened_transaction: false,
+            },
+        })
+    }
+}
+
+fn open_cursor_after_begin_state(begin_state: PgCursorOutcome, cursor_name: String, sql: String, fetch_size: Int) -> Result[PgCursorOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let declare_sql = client_concat2(
+        client_concat2(client_concat2("DECLARE ", cursor_name), " NO SCROLL CURSOR FOR "),
+        sql
+    );
+    match simple_query(begin_state.client, declare_sql) {
+        Ok(outcome) => Ok(PgCursorOutcome {
+            client: outcome.client,
+            cursor: PgCursor {
+                name: cursor_name,
+                fetch_size: fetch_size,
+                opened_transaction: begin_state.cursor.opened_transaction,
+            },
+        }),
+        Err(err) => if begin_state.cursor.opened_transaction {
+            match rollback(begin_state.client) {
+                Ok(_) => Err(err),
+                Err(_) => Err(err),
+            }
+        } else {
+            Err(err)
+        },
+    }
+}
+
+fn open_cursor_after_validation(client: PgClient, cursor_name: String, sql: String, fetch_size: Int) -> Result[PgCursorOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match begin_for_cursor_if_needed(client) {
+        Err(err) => Err(err),
+        Ok(begin_state) => open_cursor_after_begin_state(begin_state, cursor_name, sql, fetch_size),
+    }
+}
+
+pub fn open_cursor(client: PgClient, cursor_name: String, sql: String, fetch_size: Int) -> Result[PgCursorOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Err(err) => Err(err),
+        Ok(open_client) => if !cursor_name_is_valid(cursor_name) {
+            Err(config_error("invalid cursor name: use letters, digits, underscore, max 63 chars, no leading digit"))
+        } else if fetch_size <= 0 {
+            Err(config_error("cursor fetch_size must be greater than zero"))
+        } else {
+            open_cursor_after_validation(open_client, cursor_name, sql, fetch_size)
+        },
+    }
+}
+
+pub fn fetch_cursor(client: PgClient, cursor: PgCursor) -> Result[PgCursorFetchOutcome, PgError] effects { net, time } capabilities { net, time } {
+    fetch_cursor_n(client, cursor, cursor.fetch_size)
+}
+
+pub fn fetch_cursor_n(client: PgClient, cursor: PgCursor, fetch_count: Int) -> Result[PgCursorFetchOutcome, PgError] effects { net, time } capabilities { net, time } {
+    if fetch_count <= 0 {
+        Err(config_error("cursor fetch_count must be greater than zero"))
+    } else {
+        let fetch_sql = client_concat2(
+            client_concat2(
+                client_concat2("FETCH FORWARD ", string.int_to_string(fetch_count)),
+                " FROM "
+            ),
+            cursor.name
+        );
+        match simple_query(client, fetch_sql) {
+            Ok(outcome) => Ok(PgCursorFetchOutcome {
+                client: outcome.client,
+                cursor: cursor,
+                columns: outcome.result.columns,
+                rows: outcome.result.rows,
+                done: outcome.result.rows.len == 0,
+            }),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+pub fn close_cursor(client: PgClient, cursor: PgCursor) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    let close_sql = client_concat2("CLOSE ", cursor.name);
+    match simple_query(client, close_sql) {
+        Err(err) => if cursor.opened_transaction {
+            match rollback(client) {
+                Ok(_) => Err(err),
+                Err(_) => Err(err),
+            }
+        } else {
+            Err(err)
+        },
+        Ok(outcome) => if cursor.opened_transaction {
+            commit(outcome.client)
+        } else {
+            Ok(outcome.client)
+        },
+    }
+}
+
+fn copy_out_from_response(parsed: PgCopyResponse) -> PgCopyOut {
+    PgCopyOut {
+        format: parsed.format,
+        column_formats: parsed.column_formats,
+        done: false,
+    }
+}
+
+fn copy_in_from_response(parsed: PgCopyResponse) -> PgCopyIn {
+    PgCopyIn {
+        format: parsed.format,
+        column_formats: parsed.column_formats,
+        finished: false,
+    }
+}
+
+fn copy_out_done_state(copy: PgCopyOut) -> PgCopyOut {
+    PgCopyOut {
+        format: copy.format,
+        column_formats: copy.column_formats,
+        done: true,
+    }
+}
+
+fn empty_copy_out_read_outcome() -> PgCopyOutReadOutcome {
+    PgCopyOutReadOutcome {
+        client: fallback_client(default_config(), byte_stream_from_tcp(0)),
+        copy: empty_copy_out(),
+        chunk: bytes.empty(),
+        done: true,
+        command_tag: "",
+        affected_rows: 0,
+    }
+}
+
+fn empty_copy_completion() -> PgCopyCompletion {
+    PgCopyCompletion {
+        client: fallback_client(default_config(), byte_stream_from_tcp(0)),
+        command_tag: "",
+        affected_rows: 0,
+    }
+}
+
+fn copy_out_read_done_outcome(complete: PgCopyCompletion, copy: PgCopyOut) -> PgCopyOutReadOutcome {
+    PgCopyOutReadOutcome {
+        client: complete.client,
+        copy: copy_out_done_state(copy),
+        chunk: bytes.empty(),
+        done: true,
+        command_tag: complete.command_tag,
+        affected_rows: complete.affected_rows,
+    }
+}
+
+fn read_copy_out_start_response(client: PgClient) -> Result[PgCopyOutStartOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let mut next = client;
+    let mut started = false;
+    let mut start = PgCopyOutStartOutcome {
+        client: fallback_client(default_config(), byte_stream_from_tcp(0)),
+        copy: empty_copy_out(),
+    };
+    let mut failed = false;
+    let mut failure = protocol_error("copy out start failed");
+
+    while !started && !failed {
+        let message_raw = read_message(next.stream, next.config.max_frame_bytes, next.config.io_timeout_ms);
+        if is_error(message_raw) {
+            failed = true;
+            failure = error_of(message_raw, failure);
+        } else {
+            let msg = match message_raw {
+                Ok(v) => v,
+                Err(_) => parse_message_frame(0, bytes.empty()),
+            };
+            if msg.tag == tag_copy_out_response() {
+                let parsed = parse_copy_response(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let copy = copy_out_from_response(match parsed {
+                        Ok(v) => v,
+                        Err(_) => PgCopyResponse {
+                            format: 0,
+                            column_formats: empty_copy_column_formats(),
+                        },
+                    });
+                    start = PgCopyOutStartOutcome {
+                        client: next,
+                        copy: copy,
+                    };
+                    started = true;
+                }
+            } else if msg.tag == tag_parameter_status() {
+                let parsed = parse_parameter_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    next = client_with_parameter_status(
+                        next,
+                        match parsed {
+                            Ok(v) => v,
+                            Err(_) => empty_parameter_status(),
+                        },
+                    );
+                }
+            } else if msg.tag == tag_error_response() {
+                let parsed = parse_server_error(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    failed = true;
+                    failure = Server(match parsed {
+                        Ok(v) => v,
+                        Err(_) => empty_server_error(),
+                    });
+                }
+            } else if msg.tag == tag_notice_response() {
+                next = next;
+            } else {
+                failed = true;
+                failure = unexpected_tag_error("copy out start", msg.tag);
+            }
+        }
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(start)
+    }
+}
+
+fn read_copy_in_start_response(client: PgClient) -> Result[PgCopyInStartOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let mut next = client;
+    let mut started = false;
+    let mut start = PgCopyInStartOutcome {
+        client: fallback_client(default_config(), byte_stream_from_tcp(0)),
+        copy: empty_copy_in(),
+    };
+    let mut failed = false;
+    let mut failure = protocol_error("copy in start failed");
+
+    while !started && !failed {
+        let message_raw = read_message(next.stream, next.config.max_frame_bytes, next.config.io_timeout_ms);
+        if is_error(message_raw) {
+            failed = true;
+            failure = error_of(message_raw, failure);
+        } else {
+            let msg = match message_raw {
+                Ok(v) => v,
+                Err(_) => parse_message_frame(0, bytes.empty()),
+            };
+            if msg.tag == tag_copy_in_response() {
+                let parsed = parse_copy_response(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let copy = copy_in_from_response(match parsed {
+                        Ok(v) => v,
+                        Err(_) => PgCopyResponse {
+                            format: 0,
+                            column_formats: empty_copy_column_formats(),
+                        },
+                    });
+                    start = PgCopyInStartOutcome {
+                        client: next,
+                        copy: copy,
+                    };
+                    started = true;
+                }
+            } else if msg.tag == tag_parameter_status() {
+                let parsed = parse_parameter_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    next = client_with_parameter_status(
+                        next,
+                        match parsed {
+                            Ok(v) => v,
+                            Err(_) => empty_parameter_status(),
+                        },
+                    );
+                }
+            } else if msg.tag == tag_error_response() {
+                let parsed = parse_server_error(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    failed = true;
+                    failure = Server(match parsed {
+                        Ok(v) => v,
+                        Err(_) => empty_server_error(),
+                    });
+                }
+            } else if msg.tag == tag_notice_response() {
+                next = next;
+            } else {
+                failed = true;
+                failure = unexpected_tag_error("copy in start", msg.tag);
+            }
+        }
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(start)
+    }
+}
+
+fn read_copy_completion(client: PgClient, context: String) -> Result[PgCopyCompletion, PgError] effects { net, time } capabilities { net, time } {
+    let mut next = client;
+    let mut command_tag = "";
+    let mut affected_rows = 0;
+    let mut done = false;
+    let mut failed = false;
+    let mut failure = protocol_error("copy completion failed");
+
+    while !done && !failed {
+        let message_raw = read_message(next.stream, next.config.max_frame_bytes, next.config.io_timeout_ms);
+        if is_error(message_raw) {
+            failed = true;
+            failure = error_of(message_raw, failure);
+        } else {
+            let msg = match message_raw {
+                Ok(v) => v,
+                Err(_) => parse_message_frame(0, bytes.empty()),
+            };
+            if msg.tag == tag_command_complete() {
+                let parsed = parse_command_tag(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let parsed_tag = match parsed {
+                        Ok(v) => v,
+                        Err(_) => "",
+                    };
+                    command_tag = parsed_tag;
+                    affected_rows = command_tag_affected_rows(parsed_tag);
+                }
+            } else if msg.tag == tag_parameter_status() {
+                let parsed = parse_parameter_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    next = client_with_parameter_status(
+                        next,
+                        match parsed {
+                            Ok(v) => v,
+                            Err(_) => empty_parameter_status(),
+                        },
+                    );
+                }
+            } else if msg.tag == tag_ready_for_query() {
+                let parsed = parse_ready_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    next = client_with_txn_status(
+                        next,
+                        match parsed {
+                            Ok(v) => v,
+                            Err(_) => next.txn_status,
+                        },
+                    );
+                    done = true;
+                }
+            } else if msg.tag == tag_error_response() {
+                let parsed = parse_server_error(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    failed = true;
+                    failure = Server(match parsed {
+                        Ok(v) => v,
+                        Err(_) => empty_server_error(),
+                    });
+                }
+            } else if is_query_ignorable_tag(msg.tag) {
+                next = next;
+            } else {
+                failed = true;
+                failure = unexpected_tag_error(context, msg.tag);
+            }
+        }
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(PgCopyCompletion {
+            client: next,
+            command_tag: command_tag,
+            affected_rows: affected_rows,
+        })
+    }
+}
+
+fn read_copy_in_fail_completion(client: PgClient) -> Result[PgCopyInFailOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let mut next = client;
+    let mut done = false;
+    let mut failed = false;
+    let mut failure = protocol_error("copy in fail completion failed");
+    let mut server_error: Option[PgServerError] = None();
+
+    while !done && !failed {
+        let message_raw = read_message(next.stream, next.config.max_frame_bytes, next.config.io_timeout_ms);
+        if is_error(message_raw) {
+            failed = true;
+            failure = error_of(message_raw, failure);
+        } else {
+            let msg = match message_raw {
+                Ok(v) => v,
+                Err(_) => parse_message_frame(0, bytes.empty()),
+            };
+            if msg.tag == tag_error_response() {
+                let parsed = parse_server_error(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    server_error = Some(match parsed {
+                        Ok(v) => v,
+                        Err(_) => empty_server_error(),
+                    });
+                }
+            } else if msg.tag == tag_parameter_status() {
+                let parsed = parse_parameter_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    next = client_with_parameter_status(
+                        next,
+                        match parsed {
+                            Ok(v) => v,
+                            Err(_) => empty_parameter_status(),
+                        },
+                    );
+                }
+            } else if msg.tag == tag_ready_for_query() {
+                let parsed = parse_ready_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    next = client_with_txn_status(
+                        next,
+                        match parsed {
+                            Ok(v) => v,
+                            Err(_) => next.txn_status,
+                        },
+                    );
+                    done = true;
+                }
+            } else if is_query_ignorable_tag(msg.tag) {
+                next = next;
+            } else {
+                failed = true;
+                failure = unexpected_tag_error("copy in fail completion", msg.tag);
+            }
+        }
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        match server_error {
+            Some(err) => Ok(PgCopyInFailOutcome {
+                client: next,
+                error: err,
+            }),
+            None => Err(protocol_error("copy in fail expected ErrorResponse")),
+        }
+    }
+}
+
+fn read_copy_out_next(client: PgClient, copy: PgCopyOut) -> Result[PgCopyOutReadOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let mut next = client;
+    let mut out = empty_copy_out_read_outcome();
+    let mut done = false;
+    let mut failed = false;
+    let mut failure = protocol_error("copy out read failed");
+
+    while !done && !failed {
+        let message_raw = read_message(next.stream, next.config.max_frame_bytes, next.config.io_timeout_ms);
+        if is_error(message_raw) {
+            failed = true;
+            failure = error_of(message_raw, failure);
+        } else {
+            let msg = match message_raw {
+                Ok(v) => v,
+                Err(_) => parse_message_frame(0, bytes.empty()),
+            };
+            if msg.tag == tag_copy_data() {
+                out = PgCopyOutReadOutcome {
+                    client: next,
+                    copy: copy,
+                    chunk: msg.payload,
+                    done: false,
+                    command_tag: "",
+                    affected_rows: 0,
+                };
+                done = true;
+            } else if msg.tag == tag_copy_done() {
+                let completion = read_copy_completion(next, "copy out completion");
+                if is_error(completion) {
+                    failed = true;
+                    failure = error_of(completion, failure);
+                } else {
+                    let complete = match completion {
+                        Ok(v) => v,
+                        Err(_) => empty_copy_completion(),
+                    };
+                    out = copy_out_read_done_outcome(complete, copy);
+                    done = true;
+                }
+            } else if msg.tag == tag_parameter_status() {
+                let parsed = parse_parameter_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    next = client_with_parameter_status(
+                        next,
+                        match parsed {
+                            Ok(v) => v,
+                            Err(_) => empty_parameter_status(),
+                        },
+                    );
+                }
+            } else if msg.tag == tag_error_response() {
+                let parsed = parse_server_error(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    failed = true;
+                    failure = Server(match parsed {
+                        Ok(v) => v,
+                        Err(_) => empty_server_error(),
+                    });
+                }
+            } else if msg.tag == tag_notice_response() {
+                next = next;
+            } else {
+                failed = true;
+                failure = unexpected_tag_error("copy out read", msg.tag);
+            }
+        }
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(out)
+    }
+}
+
+fn open_copy_out_after_encode(client: PgClient, frame: Bytes) -> Result[PgCopyOutStartOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let sent = send_frame(client.stream, client.config.io_timeout_ms, frame);
+    if is_error(sent) {
+        Err(error_of(sent, protocol_error("copy out query frame send failed")))
+    } else {
+        read_copy_out_start_response(client)
+    }
+}
+
+pub fn open_copy_out(client: PgClient, sql: String) -> Result[PgCopyOutStartOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Err(err) => Err(err),
+        Ok(open_client) => match encode_query_message(sql) {
+            Err(err) => Err(err),
+            Ok(frame) => open_copy_out_after_encode(open_client, frame),
+        },
+    }
+}
+
+pub fn read_copy_out(client: PgClient, copy: PgCopyOut) -> Result[PgCopyOutReadOutcome, PgError] effects { net, time } capabilities { net, time } {
+    if copy.done {
+        Ok(PgCopyOutReadOutcome {
+            client: client,
+            copy: copy,
+            chunk: bytes.empty(),
+            done: true,
+            command_tag: "",
+            affected_rows: 0,
+        })
+    } else {
+        match ensure_open(client) {
+            Err(err) => Err(err),
+            Ok(open_client) => read_copy_out_next(open_client, copy),
+        }
+    }
+}
+
+pub fn collect_copy_out(client: PgClient, copy: PgCopyOut) -> Result[PgCopyOutCollectOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let mut next_client = client;
+    let mut done = copy.done;
+    let mut next_copy = copy;
+    let mut data = bytes.empty();
+    let mut command_tag = "";
+    let mut affected_rows = 0;
+    let mut failed = false;
+    let mut failure = protocol_error("copy out collect failed");
+
+    while !done && !failed {
+        let step = read_copy_out(next_client, next_copy);
+        if is_error(step) {
+            failed = true;
+            failure = error_of(step, failure);
+        } else {
+            let outcome = match step {
+                Ok(v) => v,
+                Err(_) => empty_copy_out_read_outcome(),
+            };
+            data = bytes.concat(data, outcome.chunk);
+            next_client = outcome.client;
+            next_copy = outcome.copy;
+            done = outcome.done;
+            command_tag = outcome.command_tag;
+            affected_rows = outcome.affected_rows;
+        }
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(PgCopyOutCollectOutcome {
+            client: next_client,
+            copy: next_copy,
+            data: data,
+            command_tag: command_tag,
+            affected_rows: affected_rows,
+        })
+    }
+}
+
+pub fn copy_out(client: PgClient, sql: String) -> Result[PgCopyOutCollectOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match open_copy_out(client, sql) {
+        Err(err) => Err(err),
+        Ok(start) => collect_copy_out(start.client, start.copy),
+    }
+}
+
+fn open_copy_in_after_encode(client: PgClient, frame: Bytes) -> Result[PgCopyInStartOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let sent = send_frame(client.stream, client.config.io_timeout_ms, frame);
+    if is_error(sent) {
+        Err(error_of(sent, protocol_error("copy in query frame send failed")))
+    } else {
+        read_copy_in_start_response(client)
+    }
+}
+
+pub fn open_copy_in(client: PgClient, sql: String) -> Result[PgCopyInStartOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Err(err) => Err(err),
+        Ok(open_client) => match encode_query_message(sql) {
+            Err(err) => Err(err),
+            Ok(frame) => open_copy_in_after_encode(open_client, frame),
+        },
+    }
+}
+
+fn write_copy_in_after_encode(client: PgClient, copy: PgCopyIn, frame: Bytes) -> Result[PgCopyInWriteOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let sent = send_frame(client.stream, client.config.io_timeout_ms, frame);
+    if is_error(sent) {
+        Err(error_of(sent, protocol_error("copy data frame send failed")))
+    } else {
+        Ok(PgCopyInWriteOutcome {
+            client: client,
+            copy: copy,
+        })
+    }
+}
+
+pub fn write_copy_in(client: PgClient, copy: PgCopyIn, data: Bytes) -> Result[PgCopyInWriteOutcome, PgError] effects { net, time } capabilities { net, time } {
+    if copy.finished {
+        Err(config_error("copy in stream already finished"))
+    } else {
+        match ensure_open(client) {
+            Err(err) => Err(err),
+            Ok(open_client) => match encode_copy_data_message(data) {
+                Err(err) => Err(err),
+                Ok(frame) => write_copy_in_after_encode(open_client, copy, frame),
+            },
+        }
+    }
+}
+
+fn finish_copy_in_after_encode(client: PgClient, frame: Bytes) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let sent = send_frame(client.stream, client.config.io_timeout_ms, frame);
+    if is_error(sent) {
+        Err(error_of(sent, protocol_error("copy done frame send failed")))
+    } else {
+        match read_copy_completion(client, "copy in completion") {
+            Ok(completion) => Ok(copy_completion_to_query_outcome(completion)),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+pub fn finish_copy_in(client: PgClient, copy: PgCopyIn) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    if copy.finished {
+        Err(config_error("copy in stream already finished"))
+    } else {
+        match ensure_open(client) {
+            Err(err) => Err(err),
+            Ok(open_client) => match encode_copy_done_message() {
+                Err(err) => Err(err),
+                Ok(frame) => finish_copy_in_after_encode(open_client, frame),
+            },
+        }
+    }
+}
+
+fn fail_copy_in_after_encode(client: PgClient, frame: Bytes) -> Result[PgCopyInFailOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let sent = send_frame(client.stream, client.config.io_timeout_ms, frame);
+    if is_error(sent) {
+        Err(error_of(sent, protocol_error("copy fail frame send failed")))
+    } else {
+        read_copy_in_fail_completion(client)
+    }
+}
+
+pub fn fail_copy_in(client: PgClient, copy: PgCopyIn, message: String) -> Result[PgCopyInFailOutcome, PgError] effects { net, time } capabilities { net, time } {
+    if copy.finished {
+        Err(config_error("copy in stream already finished"))
+    } else {
+        match ensure_open(client) {
+            Err(err) => Err(err),
+            Ok(open_client) => match encode_copy_fail_message(message) {
+                Err(err) => Err(err),
+                Ok(frame) => fail_copy_in_after_encode(open_client, frame),
+            },
+        }
+    }
+}
+
+pub fn prepare(client: PgClient, statement_name: String, sql: String) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
+    prepare_with_param_oids(client, statement_name, sql, empty_int_values())
+}
+
+pub fn prepare_with_param_oids(client: PgClient, statement_name: String, sql: String, parameter_type_oids: Vec[Int]) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Ok(open_client) => match encode_parse_message(statement_name, sql, parameter_type_oids) {
+            Ok(parse_msg) => send_prepare_frames(open_client, statement_name, parse_msg),
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn prepare_with_param_hints(client: PgClient, statement_name: String, sql: String, params: Vec[PgParam], explicit_type_hints: Vec[Int]) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let parameter_type_oids = param_type_oids_with_hints(params, explicit_type_hints);
+    prepare_with_param_oids(client, statement_name, sql, parameter_type_oids)
+}
+
+pub fn prepare_with_params(client: PgClient, statement_name: String, sql: String, params: Vec[PgParam]) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let parameter_type_oids = param_type_oids_for_params(params);
+    prepare_with_param_oids(client, statement_name, sql, parameter_type_oids)
+}
+
+pub fn prepare_extended(client: PgClient, statement_name: String, sql: String) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
+    prepare(client, statement_name, sql)
+}
+
+pub fn prepare_extended_with_param_oids(client: PgClient, statement_name: String, sql: String, parameter_type_oids: Vec[Int]) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
+    prepare_with_param_oids(client, statement_name, sql, parameter_type_oids)
+}
+
+pub fn prepare_extended_with_param_hints(client: PgClient, statement_name: String, sql: String, params: Vec[PgParam], explicit_type_hints: Vec[Int]) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
+    prepare_with_param_hints(client, statement_name, sql, params, explicit_type_hints)
+}
+
+pub fn prepare_extended_with_params(client: PgClient, statement_name: String, sql: String, params: Vec[PgParam]) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
+    prepare_with_params(client, statement_name, sql, params)
+}
+
+fn send_prepare_frames(client: PgClient, statement_name: String, parse_msg: Bytes) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match encode_describe_statement_message(statement_name) {
+        Ok(desc_msg) => match encode_sync_message() {
+            Ok(sync_msg) => send_prepare_after_sync(client, statement_name, parse_msg, desc_msg, sync_msg),
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+fn send_prepare_after_sync(client: PgClient, statement_name: String, parse_msg: Bytes, desc_msg: Bytes, sync_msg: Bytes) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let s1 = send_frame(client.stream, client.config.io_timeout_ms, parse_msg);
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("prepare parse frame send failed")))
+    } else {
+        let s2 = send_frame(client.stream, client.config.io_timeout_ms, desc_msg);
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("prepare describe frame send failed")))
+        } else {
+            let s3 = send_frame(client.stream, client.config.io_timeout_ms, sync_msg);
+            if is_error(s3) {
+                Err(error_of(s3, protocol_error("prepare sync frame send failed")))
+            } else {
+                read_prepare_response(client, statement_name)
+            }
+        }
+    }
+}
+
+pub fn execute_prepared(client: PgClient, statement_name: String, params: Vec[Option[String]]) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let typed_params = params_from_text(params);
+    execute_prepared_typed(client, statement_name, typed_params)
+}
+
+fn encode_bind_for_prepared(statement_name: String, params: Vec[PgParam], binary_results: Bool) -> Result[Bytes, PgError] {
+    if binary_results {
+        encode_bind_message_typed_binary_results("", statement_name, params)
+    } else {
+        encode_bind_message_typed("", statement_name, params)
+    }
+}
+
+fn execute_prepared_typed_with_result_format(client: PgClient, statement_name: String, params: Vec[PgParam], binary_results: Bool) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Ok(open_client) => match encode_bind_for_prepared(statement_name, params, binary_results) {
+            Ok(bind_msg) => send_execute_prepared_frames(open_client, bind_msg),
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn execute_prepared_typed(client: PgClient, statement_name: String, params: Vec[PgParam]) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    execute_prepared_typed_with_result_format(client, statement_name, params, false)
+}
+
+fn typed_query_outcome_from_execute(outcome: PgQueryOutcome) -> PgTypedQueryOutcome effects { net, time } capabilities { net, time } {
+    let batch = PgBatchQueryOutcome {
+        client: outcome.client,
+        results: vec.vec_of(outcome.result),
+    };
+    typed_query_outcome_from_batch(batch)
+}
+
+pub fn execute_prepared_typed_rows(client: PgClient, statement_name: String, params: Vec[PgParam]) -> Result[PgTypedQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match execute_prepared_typed_with_result_format(client, statement_name, params, true) {
+        Ok(outcome) => Ok(typed_query_outcome_from_execute(outcome)),
+        Err(err) => Err(err),
+    }
+}
+
+pub fn execute_prepared_typed_result(client: PgClient, statement_name: String, params: Vec[PgParam]) -> Result[PgTypedQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    execute_prepared_typed_rows(client, statement_name, params)
+}
+
+pub fn execute_prepared_rows(client: PgClient, statement_name: String, params: Vec[Option[String]]) -> Result[PgTypedQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    execute_prepared_typed_rows(client, statement_name, params_from_text(params))
+}
+
+pub fn execute_extended_prepared(client: PgClient, statement_name: String, params: Vec[Option[String]]) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    execute_prepared(client, statement_name, params)
+}
+
+pub fn execute_extended_prepared_typed(client: PgClient, statement_name: String, params: Vec[PgParam]) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    execute_prepared_typed(client, statement_name, params)
+}
+
+pub fn execute_extended_prepared_rows(client: PgClient, statement_name: String, params: Vec[PgParam]) -> Result[PgTypedQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    execute_prepared_typed_rows(client, statement_name, params)
+}
+
+fn send_execute_prepared_frames(client: PgClient, bind_msg: Bytes) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match encode_describe_portal_message("") {
+        Ok(desc_msg) => match encode_execute_message("", 0) {
+            Ok(exec_msg) => match encode_sync_message() {
+                Ok(sync_msg) => send_execute_prepared_after_sync(client, bind_msg, desc_msg, exec_msg, sync_msg),
+                Err(err) => Err(err),
+            },
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+fn send_execute_prepared_after_sync(client: PgClient, bind_msg: Bytes, desc_msg: Bytes, exec_msg: Bytes, sync_msg: Bytes) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let s1 = send_frame(client.stream, client.config.io_timeout_ms, bind_msg);
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("bind frame send failed")))
+    } else {
+        let s2 = send_frame(client.stream, client.config.io_timeout_ms, desc_msg);
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("describe portal frame send failed")))
+        } else {
+            let s3 = send_frame(client.stream, client.config.io_timeout_ms, exec_msg);
+            if is_error(s3) {
+                Err(error_of(s3, protocol_error("execute frame send failed")))
+            } else {
+                let s4 = send_frame(client.stream, client.config.io_timeout_ms, sync_msg);
+                if is_error(s4) {
+                    Err(error_of(s4, protocol_error("sync frame send failed")))
+                } else {
+                    read_query_response(client)
+                }
+            }
+        }
+    }
+}
+
+pub fn close_prepared(client: PgClient, statement_name: String) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Ok(open_client) => match encode_close_statement_message(statement_name) {
+            Ok(close_msg) => match encode_sync_message() {
+                Ok(sync_msg) => close_prepared_after_sync(open_client, close_msg, sync_msg),
+                Err(err) => Err(err),
+            },
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+fn close_prepared_after_sync(client: PgClient, close_msg: Bytes, sync_msg: Bytes) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    let s1 = send_frame(client.stream, client.config.io_timeout_ms, close_msg);
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("close prepared frame send failed")))
+    } else {
+        let s2 = send_frame(client.stream, client.config.io_timeout_ms, sync_msg);
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("close prepared sync frame send failed")))
+        } else {
+            match read_until_ready(client) {
+                Ok(outcome) => Ok(outcome.client),
+                Err(err) => Err(err),
+            }
+        }
+    }
+}
+
+pub fn ping(client: PgClient) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Ok(open_client) => match simple_query(open_client, "SELECT 1") {
+            Ok(outcome) => Ok(outcome.client),
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+fn cancel_backend_key_is_present(client: PgClient) -> Bool {
+    client.backend_pid != 0 && client.backend_key != 0
+}
+
+fn ensure_cancel_ready(client: PgClient) -> Result[PgClient, PgError] {
+    match ensure_open(client) {
+        Err(err) => Err(err),
+        Ok(open_client) => if cancel_backend_key_is_present(open_client) {
+            Ok(open_client)
+        } else {
+            Err(protocol_error("cancel request requires backend pid and backend key"))
+        },
+    }
+}
+
+fn close_cancel_stream(stream: ByteStream) -> Result[Int, PgError] effects { net } capabilities { net } {
+    match byte_stream_close(stream) {
+        Ok(_) => Ok(0),
+        Err(err) => Err(from_stream(err)),
+    }
+}
+
+fn send_cancel_request(stream: ByteStream, timeout_ms: Int, frame: Bytes) -> Result[Int, PgError] effects { net } capabilities { net } {
+    let sent = send_frame(stream, timeout_ms, frame);
+    let closed = close_cancel_stream(stream);
+    if is_error(sent) {
+        Err(error_of(sent, protocol_error("cancel request frame send failed")))
+    } else if is_error(closed) {
+        Err(error_of(closed, protocol_error("cancel request stream close failed")))
+    } else {
+        Ok(0)
+    }
+}
+
+fn cancel_request_after_open(client: PgClient, stream: ByteStream, frame: Bytes) -> Result[PgClient, PgError] effects { net } capabilities { net } {
+    let sent = send_cancel_request(stream, client.config.io_timeout_ms, frame);
+    if is_error(sent) {
+        Err(error_of(sent, protocol_error("cancel request failed")))
+    } else {
+        Ok(client)
+    }
+}
+
+fn cancel_request_open_stream(client: PgClient, handle: Int, frame: Bytes) -> Result[PgClient, PgError] effects { net } capabilities { net } {
+    match open_stream(handle, client.config) {
+        Ok(stream) => cancel_request_after_open(client, stream, frame),
+        Err(err) => Err(err),
+    }
+}
+
+fn cancel_request_connect(client: PgClient, frame: Bytes) -> Result[PgClient, PgError] effects { net } capabilities { net } {
+    let addr = address(client.config);
+    match tcp_connect(addr, client.config.connect_timeout_ms) {
+        Ok(handle) => cancel_request_open_stream(client, handle, frame),
+        Err(err) => Err(from_net(err)),
+    }
+}
+
+pub fn cancel_request(client: PgClient) -> Result[PgClient, PgError] effects { net } capabilities { net } {
+    match ensure_cancel_ready(client) {
+        Err(err) => Err(err),
+        Ok(open_client) => match encode_cancel_request_message(open_client.backend_pid, open_client.backend_key) {
+            Ok(frame) => cancel_request_connect(open_client, frame),
+            Err(err) => Err(err),
+        },
+    }
+}
+
+fn open_stream(handle: Int, cfg: PgConfig) -> Result[ByteStream, PgError] effects { net } capabilities { net } {
+    if !cfg.prefer_tls {
+        Ok(byte_stream_from_tcp(handle))
+    } else {
+        open_stream_tls_preferred(handle, cfg)
+    }
+}
+
+fn open_stream_tls_preferred(handle: Int, cfg: PgConfig) -> Result[ByteStream, PgError] effects { net } capabilities { net } {
+    match encode_ssl_request() {
+        Ok(frame) => open_stream_tls_after_ssl_request_encode(handle, cfg, frame),
+        Err(err) => Err(err),
+    }
+}
+
+fn open_stream_tls_after_ssl_request_encode(handle: Int, cfg: PgConfig, frame: Bytes) -> Result[ByteStream, PgError] effects { net } capabilities { net } {
+    match tcp_send_timeout(handle, frame, cfg.io_timeout_ms) {
+        Ok(sent_bytes) => open_stream_tls_after_ssl_request_send(handle, cfg, frame, sent_bytes),
+        Err(err) => Err(from_net(err)),
+    }
+}
+
+fn open_stream_tls_after_ssl_request_send(handle: Int, cfg: PgConfig, frame: Bytes, sent_bytes: Int) -> Result[ByteStream, PgError] effects { net } capabilities { net } {
+    if sent_bytes != bytes.byte_len(frame) {
+        Err(protocol_error("failed to send full SSLRequest"))
+    } else {
+        open_stream_after_ssl_request(handle, cfg)
+    }
+}
+
+fn open_stream_after_ssl_request(handle: Int, cfg: PgConfig) -> Result[ByteStream, PgError] effects { net } capabilities { net } {
+    match tcp_recv(handle, 1, cfg.io_timeout_ms) {
+        Ok(data) => open_stream_after_ssl_response(handle, cfg, data),
+        Err(err) => Err(from_net(err)),
+    }
+}
+
+fn open_stream_after_ssl_response(handle: Int, cfg: PgConfig, data: Bytes) -> Result[ByteStream, PgError] effects { net } capabilities { net } {
+    let values = bytes_to_int_values(data);
+    let status = match vec.get(values, 0) {
+        Some(v) => v,
+        None => 0,
+    };
+
+    if status == 83 {
+        let tls_config = if cfg.tls_verify_server {
+            default_tls_config()
+        } else {
+            unsafe_insecure_tls_config(Some(cfg.host))
+        };
+        match tls_upgrade(handle, cfg.host, tls_config) {
+            Ok(tls_stream) => Ok(byte_stream_from_tls(tls_stream)),
+            Err(err) => if cfg.require_tls {
+                Err(from_tls(err))
+            } else {
+                Ok(byte_stream_from_tcp(handle))
+            },
+        }
+    } else if status == 78 {
+        if cfg.require_tls {
+            Err(protocol_error("server rejected TLS but require_tls=true"))
+        } else {
+            Ok(byte_stream_from_tcp(handle))
+        }
+    } else {
+        Err(protocol_error("invalid SSL negotiation response"))
+    }
+}
+
+fn send_password_frame(client: PgClient, password: String) -> Result[Int, PgError] effects { net } capabilities { net } {
+    match encode_password_message(password) {
+        Ok(frame) => send_frame(client.stream, client.config.io_timeout_ms, frame),
+        Err(err) => Err(err),
+    }
+}
+
+fn send_scram_initial_frame(client: PgClient) -> Result[ScramClientFirst, PgError] effects { net, rand } capabilities { net, rand } {
+    let first = build_client_first_with_random_nonce(client.config.user);
+    match encode_sasl_initial_response("SCRAM-SHA-256", first.full) {
+        Ok(frame) => send_scram_initial_after_encode(client, first, frame),
+        Err(err) => Err(err),
+    }
+}
+
+fn send_scram_initial_after_encode(client: PgClient, first: ScramClientFirst, frame: Bytes) -> Result[ScramClientFirst, PgError] effects { net } capabilities { net } {
+    let sent = send_frame(client.stream, client.config.io_timeout_ms, frame);
+    if is_error(sent) {
+        Err(error_of(sent, protocol_error("SCRAM initial frame send failed")))
+    } else {
+        Ok(first)
+    }
+}
+
+fn send_scram_final_frame(client: PgClient, password: String, first: ScramClientFirst, payload: Bytes) -> Result[ScramClientFinal, PgError] effects { net } capabilities { net } {
+    match parse_auth_text(payload) {
+        Ok(server_first_raw) => send_scram_final_after_server_first_text(client, password, first, server_first_raw),
+        Err(err) => Err(err),
+    }
+}
+
+fn send_scram_final_after_server_first_text(client: PgClient, password: String, first: ScramClientFirst, server_first_raw: String) -> Result[ScramClientFinal, PgError] effects { net } capabilities { net } {
+    match parse_server_first(server_first_raw) {
+        Ok(server_first) => match build_client_final(password, first, server_first) {
+            Ok(scram_final) => match encode_sasl_response(scram_final.raw) {
+                Ok(frame) => send_scram_final_after_encode(client, scram_final, frame),
+                Err(err) => Err(err),
+            },
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+fn send_scram_final_after_encode(client: PgClient, scram_final: ScramClientFinal, frame: Bytes) -> Result[ScramClientFinal, PgError] effects { net } capabilities { net } {
+    let sent = send_frame(client.stream, client.config.io_timeout_ms, frame);
+    if is_error(sent) {
+        Err(error_of(sent, protocol_error("SCRAM final frame send failed")))
+    } else {
+        Ok(scram_final)
+    }
+}
+
+fn finish_startup(client: PgClient) -> Result[PgClient, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    let mut next = client;
+    let mut done = false;
+    let mut failed = false;
+    let mut failure = protocol_error("startup failed");
+    let mut scram_first: Option[ScramClientFirst] = None();
+    let mut expected_server_signature: Option[Bytes] = None();
+
+    while !done && !failed {
+        let message_raw = read_message(next.stream, next.config.max_frame_bytes, next.config.io_timeout_ms);
+        if is_error(message_raw) {
+            failed = true;
+            failure = error_of(message_raw, failure);
+        } else {
+            let msg = match message_raw {
+                Ok(v) => v,
+                Err(_) => parse_message_frame(0, bytes.empty()),
+            };
+
+            if msg.tag == tag_authentication() {
+                let auth_code = parse_auth_code(msg.payload);
+                if is_error(auth_code) {
+                    failed = true;
+                    failure = error_of(auth_code, failure);
+                } else {
+                    let code = match auth_code { Ok(v) => v, Err(_) => -1 };
+                    if code == auth_ok_code() {
+                        next = next;
+                    } else if code == auth_cleartext_code() {
+                        let sent = send_password_frame(next, next.config.password);
+                        if is_error(sent) {
+                            failed = true;
+                            failure = error_of(sent, failure);
+                        } else {
+                            next = next;
+                        }
+                    } else if code == auth_md5_code() {
+                        let salt = parse_auth_salt(msg.payload);
+                        if is_error(salt) {
+                            failed = true;
+                            failure = error_of(salt, failure);
+                        } else {
+                            let salt_bytes = match salt { Ok(v) => v, Err(_) => bytes.empty() };
+                            let md5 = legacy_md5_password(next.config.user, next.config.password, salt_bytes);
+                            let sent = send_password_frame(next, md5);
+                            if is_error(sent) {
+                                failed = true;
+                                failure = error_of(sent, failure);
+                            } else {
+                                next = next;
+                            }
+                        }
+                    } else if code == auth_sasl_code() {
+                        let mechs = parse_sasl_mechanisms(msg.payload);
+                        if is_error(mechs) {
+                            failed = true;
+                            failure = error_of(mechs, failure);
+                        } else {
+                            let mechanisms = match mechs { Ok(v) => v, Err(_) => empty_string_values() };
+                            if has_mechanism(mechanisms, "SCRAM-SHA-256") {
+                                let sent = send_scram_initial_frame(next);
+                                if is_error(sent) {
+                                    failed = true;
+                                    failure = error_of(sent, failure);
+                                } else {
+                                    scram_first = Some(match sent {
+                                        Ok(v) => v,
+                                        Err(_) => build_client_first(next.config.user, ""),
+                                    });
+                                }
+                            } else {
+                                failed = true;
+                                failure = auth_error("server does not offer SCRAM-SHA-256");
+                            }
+                        }
+                    } else if code == auth_sasl_continue_code() {
+                        let first = match scram_first {
+                            Some(v) => v,
+                            None => build_client_first(next.config.user, ""),
+                        };
+                        if string.len(first.nonce) == 0 {
+                            failed = true;
+                            failure = auth_error("SCRAM continue without initial state");
+                        } else {
+                            let sent = send_scram_final_frame(next, next.config.password, first, msg.payload);
+                            if is_error(sent) {
+                                failed = true;
+                                failure = error_of(sent, failure);
+                            } else {
+                                let scram_final = match sent {
+                                    Ok(v) => v,
+                                    Err(_) => empty_scram_client_final(),
+                                };
+                                expected_server_signature = Some(scram_final.server_signature);
+                            }
+                        }
+                    } else if code == auth_sasl_final_code() {
+                        let expected = match expected_server_signature {
+                            Some(v) => v,
+                            None => bytes.empty(),
+                        };
+                        if bytes.byte_len(expected) == 0 {
+                            failed = true;
+                            failure = auth_error("missing expected SCRAM server signature");
+                        } else {
+                            let text = parse_auth_text(msg.payload);
+                            if is_error(text) {
+                                failed = true;
+                                failure = error_of(text, failure);
+                            } else {
+                                let raw = match text { Ok(v) => v, Err(_) => "" };
+                                let verified = verify_server_final(raw, expected);
+                                if is_error(verified) {
+                                    failed = true;
+                                    failure = error_of(verified, failure);
+                                } else {
+                                    let valid = match verified { Ok(v) => v, Err(_) => false };
+                                    if valid {
+                                        next = next;
+                                    } else {
+                                        failed = true;
+                                        failure = auth_error("SCRAM server signature mismatch");
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        failed = true;
+                        failure = auth_error(string.format("unsupported auth code {0}", vec.vec_of(string.int_to_string(code))));
+                    }
+                }
+            } else if msg.tag == tag_parameter_status() {
+                let parsed = parse_parameter_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let entry = match parsed { Ok(v) => v, Err(_) => empty_parameter_status() };
+                    next = PgClient {
+                        stream: next.stream,
+                        config: next.config,
+                        backend_pid: next.backend_pid,
+                        backend_key: next.backend_key,
+                        txn_status: next.txn_status,
+                        parameters: vec.push(next.parameters, entry),
+                        type_hints: next.type_hints,
+                        extension_codecs: next.extension_codecs,
+                        closed: next.closed,
+                    };
+                }
+            } else if msg.tag == tag_backend_key_data() {
+                let parsed = parse_backend_key_data(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let values = match parsed { Ok(v) => v, Err(_) => empty_int_values() };
+                    next = PgClient {
+                        stream: next.stream,
+                        config: next.config,
+                        backend_pid: backend_key_pid(values),
+                        backend_key: backend_key_secret(values),
+                        txn_status: next.txn_status,
+                        parameters: next.parameters,
+                        type_hints: next.type_hints,
+                        extension_codecs: next.extension_codecs,
+                        closed: next.closed,
+                    };
+                }
+            } else if msg.tag == tag_ready_for_query() {
+                let parsed = parse_ready_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let txn = match parsed { Ok(v) => v, Err(_) => next.txn_status };
+                    next = PgClient {
+                        stream: next.stream,
+                        config: next.config,
+                        backend_pid: next.backend_pid,
+                        backend_key: next.backend_key,
+                        txn_status: txn,
+                        parameters: next.parameters,
+                        type_hints: next.type_hints,
+                        extension_codecs: next.extension_codecs,
+                        closed: next.closed,
+                    };
+                    done = true;
+                }
+            } else if msg.tag == tag_error_response() {
+                let parsed = parse_server_error(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    failed = true;
+                    failure = Server(match parsed { Ok(v) => v, Err(_) => empty_server_error() });
+                }
+            } else if is_startup_ignorable_tag(msg.tag) {
+                next = next;
+            } else {
+                failed = true;
+                failure = unexpected_tag_error("startup", msg.tag);
+            }
+        }
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(next)
+    }
+}
+
+fn read_query_response(client: PgClient) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match read_query_response_batch(client) {
+        Ok(batch_outcome) => Ok(PgQueryOutcome {
+            client: batch_outcome.client,
+            result: last_result_or_empty(batch_outcome.results),
+        }),
+        Err(err) => Err(err),
+    }
+}
+
+fn read_query_response_batch(client: PgClient) -> Result[PgBatchQueryOutcome[PgClient], PgError] effects { net, time } capabilities { net, time } {
+    let mut next = client;
+    let mut result = empty_result();
+    let mut results = empty_results();
+
+    let mut done = false;
+    let mut failed = false;
+    let mut failure = protocol_error("query failed");
+
+    while !done && !failed {
+        let message_raw = read_message(next.stream, next.config.max_frame_bytes, next.config.io_timeout_ms);
+        if is_error(message_raw) {
+            failed = true;
+            failure = error_of(message_raw, failure);
+        } else {
+            let msg = match message_raw {
+                Ok(v) => v,
+                Err(_) => parse_message_frame(0, bytes.empty()),
+            };
+            if msg.tag == tag_row_description() {
+                let parsed = parse_row_description(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let cols = match parsed { Ok(v) => v, Err(_) => empty_columns() };
+                    result = PgResult {
+                        command_tag: "",
+                        affected_rows: 0,
+                        columns: cols,
+                        rows: empty_rows(),
+                    };
+                }
+            } else if msg.tag == tag_data_row() {
+                let parsed = parse_data_row_with_columns(msg.payload, result.columns);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let row = match parsed {
+                        Ok(v) => v,
+                        Err(_) => empty_row(),
+                    };
+                    result = PgResult {
+                        command_tag: result.command_tag,
+                        affected_rows: result.affected_rows,
+                        columns: result.columns,
+                        rows: vec.push(result.rows, row),
+                    };
+                }
+            } else if msg.tag == tag_command_complete() {
+                let parsed = parse_command_tag(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let tag = match parsed { Ok(v) => v, Err(_) => "" };
+                    result = PgResult {
+                        command_tag: tag,
+                        affected_rows: command_tag_affected_rows(tag),
+                        columns: result.columns,
+                        rows: result.rows,
+                    };
+                    results = vec.push(results, result);
+                    result = empty_result();
+                }
+            } else if msg.tag == tag_parameter_status() {
+                let parsed = parse_parameter_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let entry = match parsed {
+                        Ok(v) => v,
+                        Err(_) => empty_parameter_status(),
+                    };
+                    next = PgClient {
+                        stream: next.stream,
+                        config: next.config,
+                        backend_pid: next.backend_pid,
+                        backend_key: next.backend_key,
+                        txn_status: next.txn_status,
+                        parameters: vec.push(next.parameters, entry),
+                        type_hints: next.type_hints,
+                        extension_codecs: next.extension_codecs,
+                        closed: next.closed,
+                    };
+                }
+            } else if msg.tag == tag_ready_for_query() {
+                let parsed = parse_ready_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let txn = match parsed { Ok(v) => v, Err(_) => next.txn_status };
+                    next = PgClient {
+                        stream: next.stream,
+                        config: next.config,
+                        backend_pid: next.backend_pid,
+                        backend_key: next.backend_key,
+                        txn_status: txn,
+                        parameters: next.parameters,
+                        type_hints: next.type_hints,
+                        extension_codecs: next.extension_codecs,
+                        closed: next.closed,
+                    };
+                    done = true;
+                }
+            } else if msg.tag == tag_error_response() {
+                let parsed = parse_server_error(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    failed = true;
+                    failure = Server(match parsed { Ok(v) => v, Err(_) => empty_server_error() });
+                }
+            } else if is_query_ignorable_tag(msg.tag) {
+                result = result;
+            } else {
+                failed = true;
+                failure = unexpected_tag_error("query", msg.tag);
+            }
+        }
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(PgBatchQueryOutcome {
+            client: next,
+            results: results,
+        })
+    }
+}
+
+fn read_prepare_response(client: PgClient, statement_name: String) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let mut next = client;
+    let mut statement = empty_prepared_statement(statement_name);
+
+    let mut done = false;
+    let mut failed = false;
+    let mut failure = protocol_error("prepare failed");
+
+    while !done && !failed {
+        let message_raw = read_message(next.stream, next.config.max_frame_bytes, next.config.io_timeout_ms);
+        if is_error(message_raw) {
+            failed = true;
+            failure = error_of(message_raw, failure);
+        } else {
+            let msg = match message_raw {
+                Ok(v) => v,
+                Err(_) => parse_message_frame(0, bytes.empty()),
+            };
+            if msg.tag == tag_parameter_description() {
+                let parsed = parse_parameter_description(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    statement = PgPreparedStatement {
+                        name: statement.name,
+                        parameter_type_oids: match parsed { Ok(v) => v, Err(_) => empty_int_values() },
+                        columns: statement.columns,
+                    };
+                }
+            } else if msg.tag == tag_row_description() {
+                let parsed = parse_row_description(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    statement = PgPreparedStatement {
+                        name: statement.name,
+                        parameter_type_oids: statement.parameter_type_oids,
+                        columns: match parsed { Ok(v) => v, Err(_) => empty_columns() },
+                    };
+                }
+            } else if msg.tag == tag_parameter_status() {
+                let parsed = parse_parameter_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let entry = match parsed {
+                        Ok(v) => v,
+                        Err(_) => empty_parameter_status(),
+                    };
+                    next = PgClient {
+                        stream: next.stream,
+                        config: next.config,
+                        backend_pid: next.backend_pid,
+                        backend_key: next.backend_key,
+                        txn_status: next.txn_status,
+                        parameters: vec.push(next.parameters, entry),
+                        type_hints: next.type_hints,
+                        extension_codecs: next.extension_codecs,
+                        closed: next.closed,
+                    };
+                }
+            } else if msg.tag == tag_ready_for_query() {
+                let parsed = parse_ready_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    next = PgClient {
+                        stream: next.stream,
+                        config: next.config,
+                        backend_pid: next.backend_pid,
+                        backend_key: next.backend_key,
+                        txn_status: match parsed { Ok(v) => v, Err(_) => next.txn_status },
+                        parameters: next.parameters,
+                        type_hints: next.type_hints,
+                        extension_codecs: next.extension_codecs,
+                        closed: next.closed,
+                    };
+                    done = true;
+                }
+            } else if msg.tag == tag_error_response() {
+                let parsed = parse_server_error(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    failed = true;
+                    failure = Server(match parsed { Ok(v) => v, Err(_) => empty_server_error() });
+                }
+            } else if is_prepare_ignorable_tag(msg.tag) {
+                statement = statement;
+            } else {
+                failed = true;
+                failure = unexpected_tag_error("prepare", msg.tag);
+            }
+        }
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(PgPrepareOutcome {
+            client: next,
+            statement: statement,
+        })
+    }
+}
+
+fn read_until_ready(client: PgClient) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
+    read_query_response(client)
+}
+
+fn read_message(stream: ByteStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[PgMessage, PgError] effects { net, time } capabilities { net, time } {
+    let header_raw = byte_stream_recv_exact(stream, 5, timeout_ms);
+    if is_error(map_stream_error(header_raw)) {
+        Err(error_of(map_stream_error(header_raw), protocol_error("read message header failed")))
+    } else {
+        let header = match header_raw {
+            Ok(v) => v,
+            Err(_) => bytes.empty(),
+        };
+        parse_header_and_payload(stream, header, max_frame_bytes, timeout_ms)
+    }
+}
+
+fn map_stream_error[T](raw: Result[T, ByteStreamError]) -> Result[T, PgError] {
+    match raw {
+        Ok(value) => Ok(value),
+        Err(err) => Err(from_stream(err)),
+    }
+}
+
+fn parse_header_and_payload(stream: ByteStream, header: Bytes, max_frame_bytes: Int, timeout_ms: Int) -> Result[PgMessage, PgError] effects { net, time } capabilities { net, time } {
+    let parser = buffer_from_bytes(header);
+    let tag_raw = map_read_u8_local(buf_read_u8(parser));
+    if is_error(tag_raw) {
+        Err(error_of(tag_raw, protocol_error("frame tag decode failed")))
+    } else {
+        let len_raw = map_read_i32_local(buf_read_i32_be(parser));
+        if is_error(len_raw) {
+            Err(error_of(len_raw, protocol_error("frame length decode failed")))
+        } else {
+            let tag = match tag_raw { Ok(v) => v, Err(_) => 0 };
+            let frame_len = match len_raw { Ok(v) => v, Err(_) => 0 };
+            let payload_len = frame_len - 4;
+            if payload_len < 0 {
+                Err(protocol_error("negative frame payload length"))
+            } else if payload_len > max_frame_bytes {
+                Err(protocol_error("frame exceeds max_frame_bytes"))
+            } else if payload_len == 0 {
+                Ok(parse_message_frame(tag, bytes.empty()))
+            } else {
+                let payload_raw = byte_stream_recv_exact(stream, payload_len, timeout_ms);
+                if is_error(map_stream_error(payload_raw)) {
+                    Err(error_of(map_stream_error(payload_raw), protocol_error("frame payload read failed")))
+                } else {
+                    Ok(parse_message_frame(tag, match payload_raw { Ok(v) => v, Err(_) => bytes.empty() }))
+                }
+            }
+        }
+    }
+}
+
+fn map_read_u8_local(raw: Result[UInt8, BufferError]) -> Result[Int, PgError] {
+    match raw {
+        Ok(value) => Ok(u8_to_int(value)),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn map_read_i32_local(raw: Result[Int32, BufferError]) -> Result[Int, PgError] {
+    match raw {
+        Ok(value) => Ok(i32_to_int(value)),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn send_frame(stream: ByteStream, timeout_ms: Int, frame: Bytes) -> Result[Int, PgError] effects { net } capabilities { net } {
+    let expected = bytes.byte_len(frame);
+    match byte_stream_send_timeout(stream, frame, timeout_ms) {
+        Ok(sent) => if sent == expected {
+            Ok(sent)
+        } else {
+            Err(protocol_error("partial frame send"))
+        },
+        Err(err) => Err(from_stream(err)),
+    }
+}

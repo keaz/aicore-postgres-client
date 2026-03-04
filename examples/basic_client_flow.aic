@@ -1,0 +1,63 @@
+module pg.examples.basic_client_flow;
+
+import std.io;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn panic_connect_error(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_query_error(err: PgError, client: PgClient) -> PgQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: client,
+        result: empty_result(),
+    }
+}
+
+fn panic_client_error(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect_error(err, cfg),
+    }
+}
+
+fn must_query(client: PgClient, sql: String) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match simple_query(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query_error(err, client),
+    }
+}
+
+fn must_client(raw: Result[PgClient, PgError], fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    match raw {
+        Ok(client) => client,
+        Err(err) => panic_client_error(err, fallback),
+    }
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg0 = default_config();
+    let cfg1 = set_host_port(cfg0, "127.0.0.1", 55432);
+    let cfg = with_auth(cfg1, "aic", "aicpass", "aicdb");
+    let mut client = must_connect(cfg);
+    client = must_client(ping(client), client);
+
+    let queried = must_query(client, "SELECT 1");
+    println_int(queried.result.rows.len);
+    client = queried.client;
+
+    client = must_client(close(client), client);
+    let _closed_ok = client.closed;
+
+    0
+}

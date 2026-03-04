@@ -1,0 +1,468 @@
+{
+  "root": "tests/unit",
+  "mode": "all",
+  "total": 76,
+  "passed": 76,
+  "failed": 0,
+  "by_category": {
+    "attribute-test": 76
+  },
+  "cases": [
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_batch_query_outcome_can_hold_two_results",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_closed_error_message_is_stable",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_command_tag_row_count_parser",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_conninfo_parser",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_copy_protocol_frame_encoders_use_expected_tags_and_payloads",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_copy_response_parser_decodes_format_and_column_formats",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_copy_response_parser_rejects_invalid_payloads",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_default_config_is_valid",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_md5_password_vector",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_001_invalid_typed_decode_falls_back_to_text",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_001_legacy_execute_prepared_bridge_matches_typed_bind_payload",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_002_decode_dispatch_respects_column_format",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_002_oid_registry_mapping_and_param_defaults",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_003_malformed_scalar_payloads_fall_back_to_text",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_003_scalar_text_decodes_for_known_oids",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_004_binary_format_dispatch_decodes_supported_and_falls_back",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_004_binary_row_decoder_parses_supported_oids_and_safe_fallback",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_005_typed_bind_selects_explicit_formats_for_binary_and_text_families",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_005_typed_bind_uses_implicit_text_formats_when_binary_absent",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_006_typed_row_access_helpers_failure_paths",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_006_typed_row_access_helpers_success_paths",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_007_param_type_oids_for_params_infers_and_keeps_unresolved_as_zero",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_007_param_type_oids_with_hints_null_heavy_params",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_007_param_type_oids_with_hints_overrides_and_extends",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_009_array_2d_param_to_text_literals",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_009_array_param_to_text_literals",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_009_result_to_typed_decodes_arrays",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_010_range_param_and_decode",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_011_geometric_param_and_decode",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_012_enum_domain_composite_with_hints",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_013_extension_codec_registry_dispatch",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_014_binary_decode_additional_scalar_families",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_014_binary_decode_array_and_geometry_families",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_014_binary_decode_network_and_range_families",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_014_typed_bind_binary_formats_cover_more_scalar_params",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_015_typed_result_bridge_preserves_string_compatibility",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_016_family_decode_matrix_for_text_vs_binary_modes",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_016_oid_family_counts_remain_stable",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_016_oid_text_binary_support_matrix_is_strict",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_020_invalid_typed_values_fall_back_to_text_format",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_020_numeric_range_and_array_stay_text_fallback",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_020_typed_bind_binary_range_array_and_geometry_payload_lengths",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_020_typed_bind_binary_temporal_and_network_payload_lengths",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_scram_flow_and_server_verify",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_startup_frame_length_is_self_consistent",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_typed_value_model_text_roundtrip_basics",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_001_tests.aic::test_pcfg_001_parse_conninfo_auto_detect_and_kv_backcompat",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_001_tests.aic::test_pcfg_001_parse_uri_conninfo_happy_path",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_001_tests.aic::test_pcfg_001_parse_uri_conninfo_query_overrides_and_decoding",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_001_tests.aic::test_pcfg_001_parse_uri_conninfo_rejects_invalid_percent_encoding",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_001_tests.aic::test_pcfg_001_parse_uri_conninfo_rejects_invalid_port",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_001_tests.aic::test_pcfg_001_parse_uri_conninfo_rejects_invalid_scheme",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_001_tests.aic::test_pcfg_001_parse_uri_conninfo_rejects_invalid_sslmode",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_001_tests.aic::test_pcfg_001_parse_uri_conninfo_supports_ipv6_host",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_002_tests.aic::test_pcfg_002_apply_env_overrides_maps_pg_vars_and_ms_precedence",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_002_tests.aic::test_pcfg_002_apply_env_overrides_rejects_invalid_connect_timeout",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_002_tests.aic::test_pcfg_002_apply_env_overrides_rejects_invalid_port",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_002_tests.aic::test_pcfg_002_apply_env_overrides_rejects_invalid_sslmode",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_002_tests.aic::test_pcfg_002_parse_uri_conninfo_with_base_keeps_base_for_missing_fields",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pcfg_002_tests.aic::test_pcfg_002_precedence_code_over_uri_over_env_over_defaults",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pctrl_001_tests.aic::test_pctrl_001_cancel_request_frame_encodes_wire_layout",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pctrl_001_tests.aic::test_pctrl_001_cancel_request_rejects_closed_client",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pctrl_001_tests.aic::test_pctrl_001_cancel_request_rejects_missing_backend_key_data",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pobs_001_tests.aic::test_pobs_001_parse_server_error_keeps_backcompat_and_ignores_unknown_fields",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pobs_001_tests.aic::test_pobs_001_parse_server_error_maps_diagnostics_fields",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pobs_001_tests.aic::test_pobs_001_server_error_helper_constructors_keep_defaults",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/probe_codec_import.aic::probe_codec_import",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/ptype_017_tests.aic::test_ptype_017_binary_support_flags_are_explicit",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/ptype_017_tests.aic::test_ptype_017_new_oids_are_scalar_and_builtin",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/ptype_017_tests.aic::test_ptype_017_oid_constants_and_names_are_registered",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/ptype_017_tests.aic::test_ptype_017_text_decode_dispatch_for_new_scalar_families",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/ptype_018_tests.aic::test_ptype_018_array_decode_1d_2d_with_null_elements",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/ptype_018_tests.aic::test_ptype_018_array_typed_bind_oids_and_literals_with_nulls",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/ptype_019_tests.aic::test_ptype_019_existing_getters_are_backward_compatible",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/ptype_019_tests.aic::test_ptype_019_typed_accessors_failure_paths",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/ptype_019_tests.aic::test_ptype_019_typed_accessors_success_paths",
+      "passed": true,
+      "details": "passed"
+    }
+  ]
+}

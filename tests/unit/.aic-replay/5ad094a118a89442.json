@@ -1,0 +1,16 @@
+{
+  "schema": "aic-test-replay-v1",
+  "replay_id": "5ad094a118a89442",
+  "path": "/Users/kasunranasinghe/Projects/Aicore/postgres-client/tests/unit",
+  "mode": "all",
+  "filter": "probe_codec_import",
+  "seed": 0,
+  "time_ms": "1767225600000",
+  "mock_no_real_io": true,
+  "mock_io_capture": true,
+  "trace_id": null,
+  "failed_cases": [
+    "/Users/kasunranasinghe/Projects/Aicore/postgres-client/tests/unit/probe_codec_import.aic::probe_codec_import"
+  ],
+  "generated_at_ms": 1772644964294
+}

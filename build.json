@@ -1,0 +1,9 @@
+{
+  "artifact_kind": "exe",
+  "content_addressed_artifact_path": ".aic/artifacts/exe/6301619bfa1db412c9d060891fc21e65efa10f1eb90c1cc604f43f83783fa569/main",
+  "input_path": "/Users/kasunranasinghe/Projects/Aicore/postgres-client/src/main.aic",
+  "output_path": "main",
+  "output_sha256": "6301619bfa1db412c9d060891fc21e65efa10f1eb90c1cc604f43f83783fa569",
+  "static_link": false,
+  "target": "aarch64-macos"
+}

@@ -1,0 +1,100 @@
+module pg.examples.session_helpers;
+
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+import std.io;
+import std.string;
+import std.vec;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn panic_query(err: PgError, fallback: PgClient) -> PgQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: fallback,
+        result: empty_result(),
+    }
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_show(client: PgClient, key: String) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match show_session_parameter(client, key) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query(err, client),
+    }
+}
+
+fn first_cell_text(result: PgResult) -> String {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    match cell {
+        Some(v) => v,
+        None => "",
+    }
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+
+    client = match set_statement_timeout_ms(client, 2500) {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+    let timeout = must_show(client, "statement_timeout");
+    client = timeout.client;
+    println_str(string.format("statement_timeout: {0}", vec.vec_of(first_cell_text(timeout.result))));
+
+    client = match set_application_name(client, "pg-client-session-example") {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+    let app_name = must_show(client, "application_name");
+    client = app_name.client;
+    println_str(string.format("application_name: {0}", vec.vec_of(first_cell_text(app_name.result))));
+
+    let path_values = vec.vec_of("public");
+    client = match set_search_path(client, path_values) {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+    let search_path = must_show(client, "search_path");
+    client = search_path.client;
+    println_str(string.format("search_path: {0}", vec.vec_of(first_cell_text(search_path.result))));
+
+    client = match close(client) {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+    let _closed_ok = client.closed;
+    0
+}

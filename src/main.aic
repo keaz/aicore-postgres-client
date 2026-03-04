@@ -1,0 +1,8 @@
+module postgres_client.main;
+
+import std.io;
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str("postgres_client library package initialized");
+    0
+}

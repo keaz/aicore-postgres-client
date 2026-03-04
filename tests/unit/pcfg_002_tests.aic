@@ -1,0 +1,167 @@
+module pg.tests.unit.pcfg_002;
+
+import std.string;
+import std.vec;
+import pg.config;
+import pg.errors;
+
+fn expect_ok_bool[T, E](raw: Result[T, E]) -> Bool {
+    match raw {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn expect_ok_value[T](raw: Result[T, PgError], fallback: T) -> T {
+    match raw {
+        Ok(value) => value,
+        Err(_) => fallback,
+    }
+}
+
+fn expect_err_message[T](raw: Result[T, PgError]) -> String {
+    match raw {
+        Ok(_) => "",
+        Err(err) => message(err),
+    }
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn push_env_var(env_vars: Vec[PgEnvVar], key: String, value: String) -> Vec[PgEnvVar] {
+    vec.push(env_vars, PgEnvVar {
+        key: key,
+        value: value,
+    })
+}
+
+#[test]
+fn test_pcfg_002_apply_env_overrides_maps_pg_vars_and_ms_precedence() -> () {
+    let mut env_vars: Vec[PgEnvVar] = vec.new_vec();
+    env_vars = push_env_var(env_vars, "PGHOST", "env.db.internal");
+    env_vars = push_env_var(env_vars, "PGPORT", "6543");
+    env_vars = push_env_var(env_vars, "PGUSER", "env_user");
+    env_vars = push_env_var(env_vars, "PGPASSWORD", "env_pass");
+    env_vars = push_env_var(env_vars, "PGDATABASE", "env_db");
+    env_vars = push_env_var(env_vars, "PGSSLMODE", "verify-full");
+    env_vars = push_env_var(env_vars, "PGCONNECT_TIMEOUT", "9");
+    env_vars = push_env_var(env_vars, "PGCONNECT_TIMEOUT_MS", "2500");
+    env_vars = push_env_var(env_vars, "PGIO_TIMEOUT_MS", "4700");
+
+    let loaded = apply_env_overrides(default_config(), env_vars);
+    assert(expect_ok_bool(loaded));
+    let cfg = expect_ok_value(loaded, default_config());
+
+    assert(string_equals(cfg.host, "env.db.internal"));
+    assert(cfg.port == 6543);
+    assert(string_equals(cfg.user, "env_user"));
+    assert(string_equals(cfg.password, "env_pass"));
+    assert(string_equals(cfg.database, "env_db"));
+    assert(cfg.connect_timeout_ms == 2500);
+    assert(cfg.io_timeout_ms == 4700);
+    assert(cfg.prefer_tls);
+    assert(cfg.require_tls);
+    assert(cfg.tls_verify_server);
+}
+
+#[test]
+fn test_pcfg_002_apply_env_overrides_rejects_invalid_port() -> () {
+    let env_vars = vec.vec_of(PgEnvVar {
+        key: "PGPORT",
+        value: "invalid",
+    });
+    let loaded = apply_env_overrides(default_config(), env_vars);
+    let err = expect_err_message(loaded);
+    assert(string_equals(err, "env var 'PGPORT' must be an integer in 1..65535"));
+}
+
+#[test]
+fn test_pcfg_002_apply_env_overrides_rejects_invalid_sslmode() -> () {
+    let env_vars = vec.vec_of(PgEnvVar {
+        key: "PGSSLMODE",
+        value: "bogus",
+    });
+    let loaded = apply_env_overrides(default_config(), env_vars);
+    let err = expect_err_message(loaded);
+    assert(string_equals(err, "env var 'PGSSLMODE' must be one of disable, allow, prefer, require, verify-ca, verify-full"));
+}
+
+#[test]
+fn test_pcfg_002_apply_env_overrides_rejects_invalid_connect_timeout() -> () {
+    let env_vars = vec.vec_of(PgEnvVar {
+        key: "PGCONNECT_TIMEOUT",
+        value: "0",
+    });
+    let loaded = apply_env_overrides(default_config(), env_vars);
+    let err = expect_err_message(loaded);
+    assert(string_equals(err, "env var 'PGCONNECT_TIMEOUT' must be a positive integer (seconds)"));
+}
+
+#[test]
+fn test_pcfg_002_precedence_code_over_uri_over_env_over_defaults() -> () {
+    let mut env_vars: Vec[PgEnvVar] = vec.new_vec();
+    env_vars = push_env_var(env_vars, "PGHOST", "env-host");
+    env_vars = push_env_var(env_vars, "PGPORT", "6000");
+    env_vars = push_env_var(env_vars, "PGUSER", "env_user");
+    env_vars = push_env_var(env_vars, "PGDATABASE", "env_db");
+    env_vars = push_env_var(env_vars, "PGSSLMODE", "require");
+    env_vars = push_env_var(env_vars, "PGCONNECT_TIMEOUT", "11");
+
+    let with_env = apply_env_overrides(default_config(), env_vars);
+    assert(expect_ok_bool(with_env));
+    let env_cfg = expect_ok_value(with_env, default_config());
+
+    let with_uri = parse_uri_conninfo_with_base(env_cfg, "postgresql://uri_user:uri_pass@uri-host:6123/uri_db?connect_timeout=3&sslmode=disable");
+    assert(expect_ok_bool(with_uri));
+    let uri_cfg = expect_ok_value(with_uri, default_config());
+
+    let code_cfg = with_auth(
+        set_host_port(uri_cfg, "code-host", 7001),
+        "code_user",
+        uri_cfg.password,
+        "code_db"
+    );
+    let normalized = normalize(code_cfg);
+    assert(expect_ok_bool(normalized));
+    let cfg = expect_ok_value(normalized, default_config());
+
+    assert(string_equals(cfg.host, "code-host"));
+    assert(cfg.port == 7001);
+    assert(string_equals(cfg.user, "code_user"));
+    assert(string_equals(cfg.password, "uri_pass"));
+    assert(string_equals(cfg.database, "code_db"));
+    assert(cfg.connect_timeout_ms == 3000);
+    assert(cfg.io_timeout_ms == 5000);
+    assert(!cfg.prefer_tls);
+    assert(!cfg.require_tls);
+    assert(!cfg.tls_verify_server);
+    assert(string_equals(cfg.application_name, "aic-postgres-client"));
+}
+
+#[test]
+fn test_pcfg_002_parse_uri_conninfo_with_base_keeps_base_for_missing_fields() -> () {
+    let mut env_vars: Vec[PgEnvVar] = vec.new_vec();
+    env_vars = push_env_var(env_vars, "PGPORT", "6510");
+    env_vars = push_env_var(env_vars, "PGUSER", "env_user");
+    env_vars = push_env_var(env_vars, "PGPASSWORD", "env_pass");
+    env_vars = push_env_var(env_vars, "PGDATABASE", "env_db");
+    env_vars = push_env_var(env_vars, "PGCONNECT_TIMEOUT_MS", "8200");
+
+    let with_env = apply_env_overrides(default_config(), env_vars);
+    assert(expect_ok_bool(with_env));
+    let env_cfg = expect_ok_value(with_env, default_config());
+
+    let with_uri = parse_uri_conninfo_with_base(env_cfg, "postgresql://uri-host/uri_db");
+    assert(expect_ok_bool(with_uri));
+    let cfg = expect_ok_value(with_uri, default_config());
+
+    assert(string_equals(cfg.host, "uri-host"));
+    assert(cfg.port == 6510);
+    assert(string_equals(cfg.user, "env_user"));
+    assert(string_equals(cfg.password, "env_pass"));
+    assert(string_equals(cfg.database, "uri_db"));
+    assert(cfg.connect_timeout_ms == 8200);
+    assert(cfg.io_timeout_ms == 5000);
+}

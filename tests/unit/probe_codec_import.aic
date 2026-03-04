@@ -1,0 +1,6 @@
+import pg.codec;
+
+#[test]
+fn probe_codec_import() -> () {
+    assert(true);
+}

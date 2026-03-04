@@ -1,0 +1,5721 @@
+module pg.codec;
+
+import std.buffer;
+import std.bytes;
+import std.math;
+import std.result;
+import std.string;
+import std.vec;
+import pg.errors;
+import pg.types;
+
+fn codec_concat2(a: String, b: String) -> String {
+    string.format("{0}{1}", vec.append(vec.vec_of(a), vec.vec_of(b)))
+}
+
+fn string_is_empty(value: String) -> Bool {
+    string.len(value) == 0
+}
+
+fn is_error[T](raw: Result[T, PgError]) -> Bool {
+    match raw {
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+fn error_of[T](raw: Result[T, PgError], fallback: PgError) -> PgError {
+    match raw {
+        Ok(_) => fallback,
+        Err(err) => err,
+    }
+}
+
+fn map_write(raw: Result[(), BufferError]) -> Result[Int, PgError] {
+    match raw {
+        Ok(_) => Ok(0),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn i16_to_int(value: Int16) -> Int {
+    if value < 0i16 {
+        let mut out = 0;
+        let mut current: Int16 = 0i16;
+        while current > value {
+            current = current - 1i16;
+            out = out - 1;
+        };
+        out
+    } else {
+        let mut out = 0;
+        let mut current: Int16 = 0i16;
+        while current < value {
+            current = current + 1i16;
+            out = out + 1;
+        };
+        out
+    }
+}
+
+fn i32_to_int(value: Int32) -> Int {
+    if value < 0i32 {
+        let mut out = 0;
+        let mut current: Int32 = 0i32;
+        while current > value {
+            current = current - 1i32;
+            out = out - 1;
+        };
+        out
+    } else {
+        let mut out = 0;
+        let mut current: Int32 = 0i32;
+        while current < value {
+            current = current + 1i32;
+            out = out + 1;
+        };
+        out
+    }
+}
+
+fn map_read_i32(raw: Result[Int32, BufferError]) -> Result[Int, PgError] {
+    match raw {
+        Ok(value) => Ok(i32_to_int(value)),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn map_read_i16(raw: Result[Int16, BufferError]) -> Result[Int, PgError] {
+    match raw {
+        Ok(value) => Ok(i16_to_int(value)),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn map_read_u8(raw: Result[UInt8, BufferError]) -> Result[Int, PgError] {
+    match raw {
+        Ok(value) => Ok(u8_to_int(value)),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn map_read_cstring(raw: Result[String, BufferError]) -> Result[String, PgError] {
+    match raw {
+        Ok(value) => Ok(value),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn u8_to_int(value: UInt8) -> Int {
+    let mut out = 0;
+    let mut remaining = value;
+    while remaining > 0u8 {
+        remaining = remaining - 1u8;
+        out = out + 1;
+    };
+    out
+}
+
+fn int_to_u8(value: Int) -> Option[UInt8] {
+    if value < 0 || value > 255 {
+        None()
+    } else {
+        let mut out: UInt8 = 0u8;
+        let mut remaining = value;
+        while remaining > 0 {
+            out = out + 1u8;
+            remaining = remaining - 1;
+        };
+        Some(out)
+    }
+}
+
+fn nonnegative_int_to_i16(value: Int) -> Int16 {
+    let mut remaining = value;
+    let mut out: Int16 = 0;
+    let mut bit: Int16 = 1;
+    while remaining > 0 {
+        if (remaining % 2) == 1 {
+            out = out + bit;
+        } else {
+            ()
+        };
+        remaining = remaining / 2;
+        if remaining > 0 {
+            bit = bit + bit;
+        } else {
+            ()
+        };
+    };
+    out
+}
+
+fn int_to_i16(value: Int) -> Result[Int16, BufferError] {
+    if value < -32768 || value > 32767 {
+        Err(InvalidInput())
+    } else if value == -32768 {
+        let min_value: Int16 = -32768;
+        Ok(min_value)
+    } else if value < 0 {
+        let magnitude = nonnegative_int_to_i16(0 - value);
+        let zero: Int16 = 0;
+        Ok(zero - magnitude)
+    } else {
+        Ok(nonnegative_int_to_i16(value))
+    }
+}
+
+fn nonnegative_int_to_i32(value: Int) -> Int32 {
+    let mut remaining = value;
+    let mut out: Int32 = 0;
+    let mut bit: Int32 = 1;
+    while remaining > 0 {
+        if (remaining % 2) == 1 {
+            out = out + bit;
+        } else {
+            ()
+        };
+        remaining = remaining / 2;
+        if remaining > 0 {
+            bit = bit + bit;
+        } else {
+            ()
+        };
+    };
+    out
+}
+
+fn int_to_i32(value: Int) -> Result[Int32, BufferError] {
+    if value < -2147483648 || value > 2147483647 {
+        Err(InvalidInput())
+    } else if value == -2147483648 {
+        let min_value: Int32 = -2147483648;
+        Ok(min_value)
+    } else if value < 0 {
+        let magnitude = nonnegative_int_to_i32(0 - value);
+        let zero: Int32 = 0;
+        Ok(zero - magnitude)
+    } else {
+        Ok(nonnegative_int_to_i32(value))
+    }
+}
+
+fn nonnegative_int_to_i64(value: Int) -> Int64 {
+    let mut remaining = value;
+    let mut out: Int64 = 0;
+    let mut bit: Int64 = 1;
+    while remaining > 0 {
+        if (remaining % 2) == 1 {
+            out = out + bit;
+        } else {
+            ()
+        };
+        remaining = remaining / 2;
+        if remaining > 0 {
+            bit = bit + bit;
+        } else {
+            ()
+        };
+    };
+    out
+}
+
+fn int_to_i64(value: Int) -> Result[Int64, BufferError] {
+    if value < 0 {
+        let adjusted = 0 - (value + 1);
+        let magnitude = nonnegative_int_to_i64(adjusted);
+        let zero: Int64 = 0;
+        Ok((zero - magnitude) - 1)
+    } else {
+        Ok(nonnegative_int_to_i64(value))
+    }
+}
+
+fn write_u8_i(buf: ByteBuffer, value: Int) -> Result[(), BufferError] {
+    match int_to_u8(value) {
+        Some(v) => buf_write_u8(buf, v),
+        None => buf_seek(buf, -1),
+    }
+}
+
+fn write_i16_be_i(buf: ByteBuffer, value: Int) -> Result[(), BufferError] {
+    match int_to_i16(value) {
+        Ok(v) => buf_write_i16_be(buf, v),
+        Err(_) => buf_seek(buf, -1),
+    }
+}
+
+fn write_i32_be_i(buf: ByteBuffer, value: Int) -> Result[(), BufferError] {
+    match int_to_i32(value) {
+        Ok(v) => buf_write_i32_be(buf, v),
+        Err(_) => buf_seek(buf, -1),
+    }
+}
+
+fn write_i64_be_i(buf: ByteBuffer, value: Int) -> Result[(), BufferError] {
+    match int_to_i64(value) {
+        Ok(v) => buf_write_i64_be(buf, v),
+        Err(_) => buf_seek(buf, -1),
+    }
+}
+
+fn bytes_to_int_values(data: Bytes) -> Vec[Int] {
+    let raw = bytes.to_byte_values(data);
+    let mut out: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    while i < raw.len {
+        let value = match vec.get(raw, i) {
+            Some(v) => u8_to_int(v),
+            None => 0,
+        };
+        out = vec.push(out, value);
+        i = i + 1;
+    };
+    out
+}
+
+fn codec_bytes_from_int_values(values: Vec[Int]) -> Result[Bytes, PgError] {
+    let mut out: Vec[UInt8] = vec.new_vec();
+    let mut i = 0;
+    let mut failed = false;
+    while i < values.len && !failed {
+        let raw: Int = match vec.get(values, i) {
+            Some(v) => v,
+            None => -1,
+        };
+        let converted = int_to_u8(raw);
+        let converted_ok = match converted {
+            Some(_) => true,
+            None => false,
+        };
+        if converted_ok {
+            let byte = match converted {
+                Some(v) => v,
+                None => 0u8,
+            };
+            out = vec.push(out, byte);
+        } else {
+            failed = true;
+        };
+        i = i + 1;
+    };
+    if failed {
+        Err(protocol_error("invalid byte value"))
+    } else {
+        match bytes.from_byte_values(out) {
+            Ok(v) => Ok(v),
+            Err(_) => Err(protocol_error("invalid byte payload")),
+        }
+    }
+}
+
+pub fn tag_authentication() -> Int { 82 }
+pub fn tag_error_response() -> Int { 69 }
+pub fn tag_notice_response() -> Int { 78 }
+pub fn tag_parameter_status() -> Int { 83 }
+pub fn tag_backend_key_data() -> Int { 75 }
+pub fn tag_ready_for_query() -> Int { 90 }
+pub fn tag_row_description() -> Int { 84 }
+pub fn tag_data_row() -> Int { 68 }
+pub fn tag_command_complete() -> Int { 67 }
+pub fn tag_parse_complete() -> Int { 49 }
+pub fn tag_bind_complete() -> Int { 50 }
+pub fn tag_close_complete() -> Int { 51 }
+pub fn tag_parameter_description() -> Int { 116 }
+pub fn tag_no_data() -> Int { 110 }
+pub fn tag_copy_in_response() -> Int { 71 }
+pub fn tag_copy_out_response() -> Int { 72 }
+pub fn tag_copy_both_response() -> Int { 87 }
+pub fn tag_copy_data() -> Int { 100 }
+pub fn tag_copy_done() -> Int { 99 }
+pub fn tag_copy_fail() -> Int { 102 }
+
+pub fn auth_ok_code() -> Int { 0 }
+pub fn auth_cleartext_code() -> Int { 3 }
+pub fn auth_md5_code() -> Int { 5 }
+pub fn auth_sasl_code() -> Int { 10 }
+pub fn auth_sasl_continue_code() -> Int { 11 }
+pub fn auth_sasl_final_code() -> Int { 12 }
+
+pub struct PgCopyResponse {
+    pub format: Int,
+    pub column_formats: Vec[Int],
+}
+
+pub fn encode_typed_message(tag: Int, payload: Bytes) -> Result[Bytes, PgError] {
+    let size = bytes.byte_len(payload);
+    match new_growable_buffer(16 + size, 16 + size + 1024) {
+        Ok(buffer_value) => encode_typed_message_with_buffer(buffer_value, tag, payload, size),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn encode_typed_message_with_buffer(buf: ByteBuffer, tag: Int, payload: Bytes, size: Int) -> Result[Bytes, PgError] {
+    let s1 = map_write(write_u8_i(buf, tag));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("encode tag failed")))
+    } else {
+        let s2 = map_write(write_i32_be_i(buf, size + 4));
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("encode length failed")))
+        } else {
+            let s3 = map_write(buf_write_bytes(buf, payload));
+            if is_error(s3) {
+                Err(error_of(s3, protocol_error("encode payload failed")))
+            } else {
+                Ok(buffer_to_bytes(buf))
+            }
+        }
+    }
+}
+
+pub fn encode_ssl_request() -> Result[Bytes, PgError] {
+    let buf = new_buffer(8);
+    let s1 = map_write(write_i32_be_i(buf, 8));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("ssl request length failed")))
+    } else {
+        let s2 = map_write(write_i32_be_i(buf, 80877103));
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("ssl request code failed")))
+        } else {
+            Ok(buffer_to_bytes(buf))
+        }
+    }
+}
+
+pub fn encode_cancel_request_message(backend_pid: Int, backend_key: Int) -> Result[Bytes, PgError] {
+    let buf = new_buffer(16);
+    let s1 = map_write(write_i32_be_i(buf, 16));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("cancel request length failed")))
+    } else {
+        let s2 = map_write(write_i32_be_i(buf, 80877102));
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("cancel request code failed")))
+        } else {
+            let s3 = map_write(write_i32_be_i(buf, backend_pid));
+            if is_error(s3) {
+                Err(error_of(s3, protocol_error("cancel request backend pid failed")))
+            } else {
+                let s4 = map_write(write_i32_be_i(buf, backend_key));
+                if is_error(s4) {
+                    Err(error_of(s4, protocol_error("cancel request backend key failed")))
+                } else {
+                    Ok(buffer_to_bytes(buf))
+                }
+            }
+        }
+    }
+}
+
+pub fn encode_startup_message(user: String, database: String, application_name: String) -> Result[Bytes, PgError] {
+    match new_growable_buffer(128, 8192) {
+        Ok(buffer_value) => encode_startup_with_buffer(buffer_value, user, database, application_name),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn encode_startup_with_buffer(buf: ByteBuffer, user: String, database: String, application_name: String) -> Result[Bytes, PgError] {
+    let s1 = map_write(write_i32_be_i(buf, 0));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("startup length placeholder failed")))
+    } else {
+        let s2 = map_write(write_i32_be_i(buf, 196608));
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("startup protocol write failed")))
+        } else {
+            let s3 = map_write(buf_write_cstring(buf, "user"));
+            if is_error(s3) {
+                Err(error_of(s3, protocol_error("startup user key write failed")))
+            } else {
+                let s4 = map_write(buf_write_cstring(buf, user));
+                if is_error(s4) {
+                    Err(error_of(s4, protocol_error("startup user value write failed")))
+                } else {
+                    let s5 = map_write(buf_write_cstring(buf, "database"));
+                    if is_error(s5) {
+                        Err(error_of(s5, protocol_error("startup db key write failed")))
+                    } else {
+                        let s6 = map_write(buf_write_cstring(buf, database));
+                        if is_error(s6) {
+                            Err(error_of(s6, protocol_error("startup db value write failed")))
+                        } else {
+                            let s7 = map_write(buf_write_cstring(buf, "client_encoding"));
+                            if is_error(s7) {
+                                Err(error_of(s7, protocol_error("startup client_encoding key write failed")))
+                            } else {
+                                let s8 = map_write(buf_write_cstring(buf, "UTF8"));
+                                if is_error(s8) {
+                                    Err(error_of(s8, protocol_error("startup client_encoding value write failed")))
+                                } else {
+                                    let s9 = map_write(buf_write_cstring(buf, "application_name"));
+                                    if is_error(s9) {
+                                        Err(error_of(s9, protocol_error("startup application_name key write failed")))
+                                    } else {
+                                        let s10 = map_write(buf_write_cstring(buf, application_name));
+                                        if is_error(s10) {
+                                            Err(error_of(s10, protocol_error("startup application_name value write failed")))
+                                        } else {
+                                            let s11 = map_write(write_u8_i(buf, 0));
+                                            if is_error(s11) {
+                                                Err(error_of(s11, protocol_error("startup terminator write failed")))
+                                            } else {
+                                                let total = buf_position(buf);
+                                                let s12 = map_write(buf_seek(buf, 0));
+                                                if is_error(s12) {
+                                                    Err(error_of(s12, protocol_error("startup seek header failed")))
+                                                } else {
+                                                    let s13 = map_write(write_i32_be_i(buf, total));
+                                                    if is_error(s13) {
+                                                        Err(error_of(s13, protocol_error("startup patch length failed")))
+                                                    } else {
+                                                        let s14 = map_write(buf_seek(buf, total));
+                                                        if is_error(s14) {
+                                                            Err(error_of(s14, protocol_error("startup seek end failed")))
+                                                        } else {
+                                                            Ok(buffer_to_bytes(buf))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn encode_password_message(password: String) -> Result[Bytes, PgError] {
+    match new_growable_buffer(16 + string.len(password), 2048) {
+        Ok(buffer_value) => encode_password_with_buffer(buffer_value, password),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn encode_password_with_buffer(buf: ByteBuffer, password: String) -> Result[Bytes, PgError] {
+    let s1 = map_write(buf_write_cstring(buf, password));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("password payload encode failed")))
+    } else {
+        encode_typed_message(112, buffer_to_bytes(buf))
+    }
+}
+
+pub fn encode_query_message(sql: String) -> Result[Bytes, PgError] {
+    match new_growable_buffer(16 + string.len(sql), 16384) {
+        Ok(buffer_value) => encode_query_with_buffer(buffer_value, sql),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn encode_query_with_buffer(buf: ByteBuffer, sql: String) -> Result[Bytes, PgError] {
+    let s1 = map_write(buf_write_cstring(buf, sql));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("query payload encode failed")))
+    } else {
+        encode_typed_message(81, buffer_to_bytes(buf))
+    }
+}
+
+pub fn encode_terminate_message() -> Result[Bytes, PgError] {
+    encode_typed_message(88, bytes.empty())
+}
+
+pub fn encode_copy_data_message(data: Bytes) -> Result[Bytes, PgError] {
+    encode_typed_message(tag_copy_data(), data)
+}
+
+pub fn encode_copy_done_message() -> Result[Bytes, PgError] {
+    encode_typed_message(tag_copy_done(), bytes.empty())
+}
+
+pub fn encode_copy_fail_message(message: String) -> Result[Bytes, PgError] {
+    match new_growable_buffer(16 + string.len(message), 8192) {
+        Ok(buf) => encode_copy_fail_with_buffer(buf, message),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn encode_copy_fail_with_buffer(buf: ByteBuffer, message: String) -> Result[Bytes, PgError] {
+    let wrote = map_write(buf_write_cstring(buf, message));
+    if is_error(wrote) {
+        Err(error_of(wrote, protocol_error("copy fail payload encode failed")))
+    } else {
+        encode_typed_message(tag_copy_fail(), buffer_to_bytes(buf))
+    }
+}
+
+pub fn encode_parse_message(statement_name: String, sql: String, parameter_type_oids: Vec[Int]) -> Result[Bytes, PgError] {
+    match new_growable_buffer(64 + string.len(statement_name) + string.len(sql), 65536) {
+        Ok(buffer_value) => encode_parse_with_buffer(buffer_value, statement_name, sql, parameter_type_oids),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn encode_parse_with_buffer(buf: ByteBuffer, statement_name: String, sql: String, parameter_type_oids: Vec[Int]) -> Result[Bytes, PgError] {
+    let s1 = map_write(buf_write_cstring(buf, statement_name));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("parse statement name encode failed")))
+    } else {
+        let s2 = map_write(buf_write_cstring(buf, sql));
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("parse sql encode failed")))
+        } else {
+            let s3 = map_write(write_i16_be_i(buf, parameter_type_oids.len));
+            if is_error(s3) {
+                Err(error_of(s3, protocol_error("parse param count encode failed")))
+            } else {
+                let mut failed = false;
+                let mut failure = protocol_error("parse param oid encode failed");
+                let mut i = 0;
+                while i < parameter_type_oids.len && !failed {
+                    let oid = match vec.get(parameter_type_oids, i) {
+                        Some(v) => v,
+                        None => 0,
+                    };
+                    let next = map_write(write_i32_be_i(buf, oid));
+                    if is_error(next) {
+                        failed = true;
+                        failure = error_of(next, failure);
+                    } else {
+                        failed = failed;
+                    };
+                    i = i + 1;
+                };
+
+                if failed {
+                    Err(failure)
+                } else {
+                    encode_typed_message(80, buffer_to_bytes(buf))
+                }
+            }
+        }
+    }
+}
+
+pub fn encode_bind_message(portal: String, statement_name: String, params: Vec[Option[String]]) -> Result[Bytes, PgError] {
+    match new_growable_buffer(128, 65536) {
+        Ok(buffer_value) => encode_bind_with_buffer(buffer_value, portal, statement_name, params),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+pub fn encode_bind_message_typed(portal: String, statement_name: String, params: Vec[PgParam]) -> Result[Bytes, PgError] {
+    match new_growable_buffer(128, 65536) {
+        Ok(buffer_value) => encode_bind_typed_with_buffer(buffer_value, portal, statement_name, params, false),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+pub fn encode_bind_message_typed_binary_results(portal: String, statement_name: String, params: Vec[PgParam]) -> Result[Bytes, PgError] {
+    match new_growable_buffer(128, 65536) {
+        Ok(buffer_value) => encode_bind_typed_with_buffer(buffer_value, portal, statement_name, params, true),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn payload_write_u8(buf: ByteBuffer, value: Int) -> Bool {
+    let wrote = map_write(write_u8_i(buf, value));
+    match wrote {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn payload_write_i32(buf: ByteBuffer, value: Int) -> Bool {
+    let wrote = map_write(write_i32_be_i(buf, value));
+    match wrote {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn payload_write_bytes(buf: ByteBuffer, value: Bytes) -> Bool {
+    let wrote = map_write(buf_write_bytes(buf, value));
+    match wrote {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn encode_jsonb_payload(value: String) -> Option[Bytes] {
+    let body = bytes_to_int_values(bytes.from_string(value));
+    let raw = vec.append(vec.vec_of(1), body);
+    match codec_bytes_from_int_values(raw) {
+        Ok(payload) => Some(payload),
+        Err(_) => None(),
+    }
+}
+
+fn encode_bool_payload(value: Bool) -> Option[Bytes] {
+    let raw = if value { vec.vec_of(1) } else { vec.vec_of(0) };
+    match codec_bytes_from_int_values(raw) {
+        Ok(payload) => Some(payload),
+        Err(_) => None(),
+    }
+}
+
+fn float_is_finite(value: Float) -> Bool {
+    let lowered = string.to_lower(string.float_to_string(value));
+    !string.contains(lowered, "nan") && !string.contains(lowered, "inf")
+}
+
+fn encode_float8_payload(value: Float) -> Option[Bytes] {
+    if !float_is_finite(value) {
+        None()
+    } else {
+        let sign_bit = if value < 0.0 { 128 } else { 0 };
+        let abs_value = if value < 0.0 { 0.0 - value } else { value };
+        if abs_value == 0.0 {
+            let mut zero_raw: Vec[Int] = vec.new_vec();
+            zero_raw = vec.push(zero_raw, sign_bit);
+            zero_raw = vec.push(zero_raw, 0);
+            zero_raw = vec.push(zero_raw, 0);
+            zero_raw = vec.push(zero_raw, 0);
+            zero_raw = vec.push(zero_raw, 0);
+            zero_raw = vec.push(zero_raw, 0);
+            zero_raw = vec.push(zero_raw, 0);
+            zero_raw = vec.push(zero_raw, 0);
+            match codec_bytes_from_int_values(zero_raw) {
+                Ok(payload) => Some(payload),
+                Err(_) => None(),
+            }
+        } else {
+            let mut exp = math.floor(math.log(abs_value) / math.log(2.0));
+            let mut normalized = abs_value / math.pow(2.0, int_to_float_lossy(exp));
+            let mut guard = 0;
+            while normalized >= 2.0 && guard < 16 {
+                normalized = normalized / 2.0;
+                exp = exp + 1;
+                guard = guard + 1;
+            };
+            guard = 0;
+            while normalized < 1.0 && guard < 16 {
+                normalized = normalized * 2.0;
+                exp = exp - 1;
+                guard = guard + 1;
+            };
+
+            let mut exp_bits = exp + 1023;
+            if exp_bits <= 0 || exp_bits >= 2047 {
+                None()
+            } else {
+                let mut mantissa = math.round((normalized - 1.0) * math.pow(2.0, 52.0));
+                if mantissa < 0 {
+                    mantissa = 0;
+                } else {
+                    mantissa = mantissa;
+                };
+                if mantissa >= 4503599627370496 {
+                    mantissa = 0;
+                    exp_bits = exp_bits + 1;
+                } else {
+                    mantissa = mantissa;
+                };
+                if exp_bits >= 2047 {
+                    None()
+                } else {
+                    let b0 = sign_bit + (exp_bits / 16);
+                    let b1 = (exp_bits % 16) * 16 + ((mantissa >> 48) & 15);
+                    let b2 = (mantissa >> 40) & 255;
+                    let b3 = (mantissa >> 32) & 255;
+                    let b4 = (mantissa >> 24) & 255;
+                    let b5 = (mantissa >> 16) & 255;
+                    let b6 = (mantissa >> 8) & 255;
+                    let b7 = mantissa & 255;
+                    match codec_bytes_from_int_values(
+                        vec.append(
+                            vec.append(
+                                vec.append(vec.append(vec.vec_of(b0), vec.vec_of(b1)), vec.vec_of(b2)),
+                                vec.vec_of(b3)
+                            ),
+                            vec.append(vec.append(vec.vec_of(b4), vec.vec_of(b5)), vec.append(vec.vec_of(b6), vec.vec_of(b7)))
+                        )
+                    ) {
+                        Ok(payload) => Some(payload),
+                        Err(_) => None(),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn encode_float4_payload(value: Float) -> Option[Bytes] {
+    if !float_is_finite(value) {
+        None()
+    } else {
+        let sign_bit = if value < 0.0 { 128 } else { 0 };
+        let abs_value = if value < 0.0 { 0.0 - value } else { value };
+        if abs_value == 0.0 {
+            let mut zero_raw: Vec[Int] = vec.new_vec();
+            zero_raw = vec.push(zero_raw, sign_bit);
+            zero_raw = vec.push(zero_raw, 0);
+            zero_raw = vec.push(zero_raw, 0);
+            zero_raw = vec.push(zero_raw, 0);
+            match codec_bytes_from_int_values(zero_raw) {
+                Ok(payload) => Some(payload),
+                Err(_) => None(),
+            }
+        } else {
+            let mut exp = math.floor(math.log(abs_value) / math.log(2.0));
+            let mut normalized = abs_value / math.pow(2.0, int_to_float_lossy(exp));
+            let mut guard = 0;
+            while normalized >= 2.0 && guard < 16 {
+                normalized = normalized / 2.0;
+                exp = exp + 1;
+                guard = guard + 1;
+            };
+            guard = 0;
+            while normalized < 1.0 && guard < 16 {
+                normalized = normalized * 2.0;
+                exp = exp - 1;
+                guard = guard + 1;
+            };
+
+            let mut exp_bits = exp + 127;
+            if exp_bits <= 0 || exp_bits >= 255 {
+                None()
+            } else {
+                let mut mantissa = math.round((normalized - 1.0) * math.pow(2.0, 23.0));
+                if mantissa < 0 {
+                    mantissa = 0;
+                } else {
+                    mantissa = mantissa;
+                };
+                if mantissa >= 8388608 {
+                    mantissa = 0;
+                    exp_bits = exp_bits + 1;
+                } else {
+                    mantissa = mantissa;
+                };
+                if exp_bits >= 255 {
+                    None()
+                } else {
+                    let b0 = sign_bit + (exp_bits >> 1);
+                    let b1 = ((exp_bits & 1) << 7) + ((mantissa >> 16) & 127);
+                    let b2 = (mantissa >> 8) & 255;
+                    let b3 = mantissa & 255;
+                    match codec_bytes_from_int_values(
+                        vec.append(vec.append(vec.vec_of(b0), vec.vec_of(b1)), vec.append(vec.vec_of(b2), vec.vec_of(b3)))
+                    ) {
+                        Ok(payload) => Some(payload),
+                        Err(_) => None(),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn range_bound_is_unbounded(bound: PgRangeBound) -> Bool {
+    match bound {
+        Unbounded() => true,
+        _ => false,
+    }
+}
+
+fn range_bound_is_inclusive(bound: PgRangeBound) -> Bool {
+    match bound {
+        Inclusive(_) => true,
+        _ => false,
+    }
+}
+
+fn range_bound_text(bound: PgRangeBound) -> Option[String] {
+    match bound {
+        Inclusive(v) => Some(v),
+        Exclusive(v) => Some(v),
+        Unbounded() => None(),
+    }
+}
+
+fn encode_range_subtype_payload(subtype_oid: Int, value: String) -> Option[Bytes] {
+    if subtype_oid == pg_oid_int4() {
+        match parse_ascii_int(value) {
+            Some(parsed) => encode_i32_payload(parsed),
+            None => None(),
+        }
+    } else if subtype_oid == 20 {
+        match parse_ascii_int(value) {
+            Some(parsed) => encode_i64_payload(parsed),
+            None => None(),
+        }
+    } else if subtype_oid == pg_oid_timestamp() {
+        encode_timestamp_payload(value)
+    } else if subtype_oid == pg_oid_timestamptz() {
+        encode_timestamptz_payload(value)
+    } else if subtype_oid == pg_oid_date() {
+        encode_date_payload(value)
+    } else {
+        None()
+    }
+}
+
+fn encode_range_payload(value: PgRange, subtype_oid: Int) -> Option[Bytes] {
+    if value.empty {
+        match codec_bytes_from_int_values(vec.vec_of(1)) {
+            Ok(payload) => Some(payload),
+            Err(_) => None(),
+        }
+    } else {
+        let lower_unbounded = range_bound_is_unbounded(value.lower);
+        let upper_unbounded = range_bound_is_unbounded(value.upper);
+
+        let lower_payload: Option[Bytes] = if lower_unbounded {
+            None()
+        } else {
+            let lower_text = range_bound_text(value.lower);
+            match lower_text {
+                Some(v) => encode_range_subtype_payload(subtype_oid, v),
+                None => None(),
+            }
+        };
+        let upper_payload: Option[Bytes] = if upper_unbounded {
+            None()
+        } else {
+            let upper_text = range_bound_text(value.upper);
+            match upper_text {
+                Some(v) => encode_range_subtype_payload(subtype_oid, v),
+                None => None(),
+            }
+        };
+
+        let lower_ok = if lower_unbounded {
+            true
+        } else {
+            match lower_payload {
+                Some(_) => true,
+                None => false,
+            }
+        };
+        let upper_ok = if upper_unbounded {
+            true
+        } else {
+            match upper_payload {
+                Some(_) => true,
+                None => false,
+            }
+        };
+
+        if !lower_ok || !upper_ok {
+            None()
+        } else {
+            let mut flags = 0;
+            if range_bound_is_inclusive(value.lower) {
+                flags = flags + 2;
+            } else {
+                flags = flags;
+            };
+            if range_bound_is_inclusive(value.upper) {
+                flags = flags + 4;
+            } else {
+                flags = flags;
+            };
+            if lower_unbounded {
+                flags = flags + 8;
+            } else {
+                flags = flags;
+            };
+            if upper_unbounded {
+                flags = flags + 16;
+            } else {
+                flags = flags;
+            };
+
+            let lower_size = match lower_payload {
+                Some(payload) => 4 + bytes.byte_len(payload),
+                None => 0,
+            };
+            let upper_size = match upper_payload {
+                Some(payload) => 4 + bytes.byte_len(payload),
+                None => 0,
+            };
+            let buf = new_buffer(1 + lower_size + upper_size);
+            let mut ok = payload_write_u8(buf, flags);
+            if ok && !lower_unbounded {
+                let payload = match lower_payload {
+                    Some(v) => v,
+                    None => bytes.empty(),
+                };
+                ok = payload_write_i32(buf, bytes.byte_len(payload));
+                if ok {
+                    ok = payload_write_bytes(buf, payload);
+                } else {
+                    ok = ok;
+                };
+            } else {
+                ok = ok;
+            };
+            if ok && !upper_unbounded {
+                let payload = match upper_payload {
+                    Some(v) => v,
+                    None => bytes.empty(),
+                };
+                ok = payload_write_i32(buf, bytes.byte_len(payload));
+                if ok {
+                    ok = payload_write_bytes(buf, payload);
+                } else {
+                    ok = ok;
+                };
+            } else {
+                ok = ok;
+            };
+            if ok {
+                Some(buffer_to_bytes(buf))
+            } else {
+                None()
+            }
+        }
+    }
+}
+
+fn encode_multirange_payload(values: Vec[PgRange], subtype_oid: Int) -> Option[Bytes] {
+    let mut encoded_ranges: Vec[Bytes] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let range = match vec.get(values, i) {
+            Some(v) => v,
+            None => PgRange {
+                empty: true,
+                lower: Unbounded(),
+                upper: Unbounded(),
+            },
+        };
+        let payload = encode_range_payload(range, subtype_oid);
+        let has_payload = match payload {
+            Some(_) => true,
+            None => false,
+        };
+        if has_payload {
+            encoded_ranges = vec.push(
+                encoded_ranges,
+                match payload {
+                    Some(v) => v,
+                    None => bytes.empty(),
+                }
+            );
+        } else {
+            ok = false;
+        };
+        i = i + 1;
+    };
+    if !ok {
+        None()
+    } else {
+        let mut size = 4;
+        let mut j = 0;
+        while j < encoded_ranges.len {
+            let payload = match vec.get(encoded_ranges, j) {
+                Some(v) => v,
+                None => bytes.empty(),
+            };
+            size = size + 4 + bytes.byte_len(payload);
+            j = j + 1;
+        };
+        let buf = new_buffer(size);
+        let mut wrote = payload_write_i32(buf, values.len);
+        let mut k = 0;
+        while k < encoded_ranges.len && wrote {
+            let payload = match vec.get(encoded_ranges, k) {
+                Some(v) => v,
+                None => bytes.empty(),
+            };
+            wrote = payload_write_i32(buf, bytes.byte_len(payload));
+            if wrote {
+                wrote = payload_write_bytes(buf, payload);
+            } else {
+                wrote = wrote;
+            };
+            k = k + 1;
+        };
+        if wrote {
+            Some(buffer_to_bytes(buf))
+        } else {
+            None()
+        }
+    }
+}
+
+fn empty_option_bytes_values() -> Vec[Option[Bytes]] {
+    let null_value: Option[Bytes] = None();
+    vec.slice(vec.vec_of(null_value), 0, 0)
+}
+
+fn empty_option_string_values() -> Vec[Option[String]] {
+    let null_value: Option[String] = None();
+    vec.slice(vec.vec_of(null_value), 0, 0)
+}
+
+fn empty_option_int_values() -> Vec[Option[Int]] {
+    let null_value: Option[Int] = None();
+    vec.slice(vec.vec_of(null_value), 0, 0)
+}
+
+fn encode_array_payload_1d(element_oid: Int, values: Vec[Option[Bytes]]) -> Option[Bytes] {
+    let mut has_null = 0;
+    let mut size = 20;
+    let mut i = 0;
+    while i < values.len {
+        let value: Option[Bytes] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        size = size + 4;
+        let has_payload = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_payload {
+            let payload = match value {
+                Some(v) => v,
+                None => bytes.empty(),
+            };
+            size = size + bytes.byte_len(payload);
+        } else {
+            has_null = 1;
+        };
+        i = i + 1;
+    };
+
+    let buf = new_buffer(size);
+    let mut ok = payload_write_i32(buf, 1);
+    ok = ok && payload_write_i32(buf, has_null);
+    ok = ok && payload_write_i32(buf, element_oid);
+    ok = ok && payload_write_i32(buf, values.len);
+    ok = ok && payload_write_i32(buf, 1);
+    let mut j = 0;
+    while j < values.len && ok {
+        let value: Option[Bytes] = match vec.get(values, j) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_payload = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_payload {
+            let payload = match value {
+                Some(v) => v,
+                None => bytes.empty(),
+            };
+            ok = payload_write_i32(buf, bytes.byte_len(payload));
+            if ok {
+                ok = payload_write_bytes(buf, payload);
+            } else {
+                ok = ok;
+            };
+        } else {
+            ok = payload_write_i32(buf, -1);
+        };
+        j = j + 1;
+    };
+    if ok {
+        Some(buffer_to_bytes(buf))
+    } else {
+        None()
+    }
+}
+
+fn encode_array_payload_2d(element_oid: Int, rows: Vec[Vec[Option[Bytes]]]) -> Option[Bytes] {
+    if rows.len == 0 {
+        let empty_rows = empty_option_bytes_values();
+        encode_array_payload_1d(element_oid, empty_rows)
+    } else {
+        let first = match vec.get(rows, 0) {
+            Some(v) => v,
+            None => empty_option_bytes_values(),
+        };
+        let cols = first.len;
+        let mut rectangular = true;
+        let mut r = 0;
+        while r < rows.len && rectangular {
+            let row = match vec.get(rows, r) {
+                Some(v) => v,
+                None => empty_option_bytes_values(),
+            };
+            if row.len == cols {
+                rectangular = rectangular;
+            } else {
+                rectangular = false;
+            };
+            r = r + 1;
+        };
+        if !rectangular {
+            None()
+        } else {
+            let mut has_null = 0;
+            let mut size = 28;
+            let mut i = 0;
+            while i < rows.len {
+                let row = match vec.get(rows, i) {
+                    Some(v) => v,
+                    None => empty_option_bytes_values(),
+                };
+                let mut j = 0;
+                while j < row.len {
+                    let value: Option[Bytes] = match vec.get(row, j) {
+                        Some(v) => v,
+                        None => None(),
+                    };
+                    size = size + 4;
+                    let has_payload = match value {
+                        Some(_) => true,
+                        None => false,
+                    };
+                    if has_payload {
+                        let payload = match value {
+                            Some(v) => v,
+                            None => bytes.empty(),
+                        };
+                        size = size + bytes.byte_len(payload);
+                    } else {
+                        has_null = 1;
+                    };
+                    j = j + 1;
+                };
+                i = i + 1;
+            };
+
+            let buf = new_buffer(size);
+            let mut ok = payload_write_i32(buf, 2);
+            ok = ok && payload_write_i32(buf, has_null);
+            ok = ok && payload_write_i32(buf, element_oid);
+            ok = ok && payload_write_i32(buf, rows.len);
+            ok = ok && payload_write_i32(buf, 1);
+            ok = ok && payload_write_i32(buf, cols);
+            ok = ok && payload_write_i32(buf, 1);
+
+            let mut row_i = 0;
+            while row_i < rows.len && ok {
+                let row = match vec.get(rows, row_i) {
+                    Some(v) => v,
+                    None => empty_option_bytes_values(),
+                };
+                let mut col_i = 0;
+                while col_i < row.len && ok {
+                    let value: Option[Bytes] = match vec.get(row, col_i) {
+                        Some(v) => v,
+                        None => None(),
+                    };
+                    let has_payload = match value {
+                        Some(_) => true,
+                        None => false,
+                    };
+                    if has_payload {
+                        let payload = match value {
+                            Some(v) => v,
+                            None => bytes.empty(),
+                        };
+                        ok = payload_write_i32(buf, bytes.byte_len(payload));
+                        if ok {
+                            ok = payload_write_bytes(buf, payload);
+                        } else {
+                            ok = ok;
+                        };
+                    } else {
+                        ok = payload_write_i32(buf, -1);
+                    };
+                    col_i = col_i + 1;
+                };
+                row_i = row_i + 1;
+            };
+
+            if ok {
+                Some(buffer_to_bytes(buf))
+            } else {
+                None()
+            }
+        }
+    }
+}
+
+fn encode_bool_array_payload(values: Vec[Option[Bool]]) -> Option[Bytes] {
+    let mut encoded: Vec[Option[Bytes]] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let value: Option[Bool] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let v = match value {
+                Some(x) => x,
+                None => false,
+            };
+            let payload = encode_bool_payload(v);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded = vec.push(encoded, payload);
+            } else {
+                ok = false;
+            };
+        } else {
+            let null_payload: Option[Bytes] = None();
+            encoded = vec.push(encoded, null_payload);
+        };
+        i = i + 1;
+    };
+    if ok {
+        encode_array_payload_1d(pg_oid_bool(), encoded)
+    } else {
+        None()
+    }
+}
+
+fn encode_int2_array_payload(values: Vec[Option[Int]]) -> Option[Bytes] {
+    let mut encoded: Vec[Option[Bytes]] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let value: Option[Int] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let v = match value {
+                Some(x) => x,
+                None => 0,
+            };
+            let payload = encode_i16_payload(v);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded = vec.push(encoded, payload);
+            } else {
+                ok = false;
+            };
+        } else {
+            let null_payload: Option[Bytes] = None();
+            encoded = vec.push(encoded, null_payload);
+        };
+        i = i + 1;
+    };
+    if ok {
+        encode_array_payload_1d(pg_oid_int2(), encoded)
+    } else {
+        None()
+    }
+}
+
+fn encode_int4_array_payload(values: Vec[Option[Int]]) -> Option[Bytes] {
+    let mut encoded: Vec[Option[Bytes]] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let value: Option[Int] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let v = match value {
+                Some(x) => x,
+                None => 0,
+            };
+            let payload = encode_i32_payload(v);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded = vec.push(encoded, payload);
+            } else {
+                ok = false;
+            };
+        } else {
+            let null_payload: Option[Bytes] = None();
+            encoded = vec.push(encoded, null_payload);
+        };
+        i = i + 1;
+    };
+    if ok {
+        encode_array_payload_1d(pg_oid_int4(), encoded)
+    } else {
+        None()
+    }
+}
+
+fn encode_int8_array_payload(values: Vec[Option[Int]]) -> Option[Bytes] {
+    let mut encoded: Vec[Option[Bytes]] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let value: Option[Int] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let v = match value {
+                Some(x) => x,
+                None => 0,
+            };
+            let payload = encode_i64_payload(v);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded = vec.push(encoded, payload);
+            } else {
+                ok = false;
+            };
+        } else {
+            let null_payload: Option[Bytes] = None();
+            encoded = vec.push(encoded, null_payload);
+        };
+        i = i + 1;
+    };
+    if ok {
+        encode_array_payload_1d(pg_oid_int8(), encoded)
+    } else {
+        None()
+    }
+}
+
+fn encode_float4_array_payload(values: Vec[Option[Float]]) -> Option[Bytes] {
+    let mut encoded: Vec[Option[Bytes]] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let value: Option[Float] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let v = match value {
+                Some(x) => x,
+                None => 0.0,
+            };
+            let payload = encode_float4_payload(v);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded = vec.push(encoded, payload);
+            } else {
+                ok = false;
+            };
+        } else {
+            let null_payload: Option[Bytes] = None();
+            encoded = vec.push(encoded, null_payload);
+        };
+        i = i + 1;
+    };
+    if ok {
+        encode_array_payload_1d(pg_oid_float4(), encoded)
+    } else {
+        None()
+    }
+}
+
+fn encode_float8_array_payload(values: Vec[Option[Float]]) -> Option[Bytes] {
+    let mut encoded: Vec[Option[Bytes]] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let value: Option[Float] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let v = match value {
+                Some(x) => x,
+                None => 0.0,
+            };
+            let payload = encode_float8_payload(v);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded = vec.push(encoded, payload);
+            } else {
+                ok = false;
+            };
+        } else {
+            let null_payload: Option[Bytes] = None();
+            encoded = vec.push(encoded, null_payload);
+        };
+        i = i + 1;
+    };
+    if ok {
+        encode_array_payload_1d(pg_oid_float8(), encoded)
+    } else {
+        None()
+    }
+}
+
+fn encode_bytea_array_payload(values: Vec[Option[Bytes]]) -> Option[Bytes] {
+    encode_array_payload_1d(pg_oid_bytea(), values)
+}
+
+fn encode_date_array_payload(values: Vec[Option[String]]) -> Option[Bytes] {
+    let mut encoded: Vec[Option[Bytes]] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let value: Option[String] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let v = match value {
+                Some(x) => x,
+                None => "",
+            };
+            let payload = encode_date_payload(v);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded = vec.push(encoded, payload);
+            } else {
+                ok = false;
+            };
+        } else {
+            let null_payload: Option[Bytes] = None();
+            encoded = vec.push(encoded, null_payload);
+        };
+        i = i + 1;
+    };
+    if ok {
+        encode_array_payload_1d(pg_oid_date(), encoded)
+    } else {
+        None()
+    }
+}
+
+fn encode_timestamp_array_payload(values: Vec[Option[String]]) -> Option[Bytes] {
+    let mut encoded: Vec[Option[Bytes]] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let value: Option[String] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let v = match value {
+                Some(x) => x,
+                None => "",
+            };
+            let payload = encode_timestamp_payload(v);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded = vec.push(encoded, payload);
+            } else {
+                ok = false;
+            };
+        } else {
+            let null_payload: Option[Bytes] = None();
+            encoded = vec.push(encoded, null_payload);
+        };
+        i = i + 1;
+    };
+    if ok {
+        encode_array_payload_1d(pg_oid_timestamp(), encoded)
+    } else {
+        None()
+    }
+}
+
+fn encode_timestamptz_array_payload(values: Vec[Option[String]]) -> Option[Bytes] {
+    let mut encoded: Vec[Option[Bytes]] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let value: Option[String] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let v = match value {
+                Some(x) => x,
+                None => "",
+            };
+            let payload = encode_timestamptz_payload(v);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded = vec.push(encoded, payload);
+            } else {
+                ok = false;
+            };
+        } else {
+            let null_payload: Option[Bytes] = None();
+            encoded = vec.push(encoded, null_payload);
+        };
+        i = i + 1;
+    };
+    if ok {
+        encode_array_payload_1d(pg_oid_timestamptz(), encoded)
+    } else {
+        None()
+    }
+}
+
+fn encode_inet_array_payload(values: Vec[Option[String]]) -> Option[Bytes] {
+    let mut encoded: Vec[Option[Bytes]] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let value: Option[String] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let v = match value {
+                Some(x) => x,
+                None => "",
+            };
+            let payload = encode_inet_payload(v, false);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded = vec.push(encoded, payload);
+            } else {
+                ok = false;
+            };
+        } else {
+            let null_payload: Option[Bytes] = None();
+            encoded = vec.push(encoded, null_payload);
+        };
+        i = i + 1;
+    };
+    if ok {
+        encode_array_payload_1d(pg_oid_inet(), encoded)
+    } else {
+        None()
+    }
+}
+
+fn encode_text_array_payload(values: Vec[Option[String]]) -> Option[Bytes] {
+    let mut encoded: Vec[Option[Bytes]] = vec.new_vec();
+    let mut i = 0;
+    while i < values.len {
+        let value: Option[String] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let v = match value {
+                Some(x) => x,
+                None => "",
+            };
+            encoded = vec.push(encoded, Some(bytes.from_string(v)));
+        } else {
+            let null_payload: Option[Bytes] = None();
+            encoded = vec.push(encoded, null_payload);
+        };
+        i = i + 1;
+    };
+    encode_array_payload_1d(pg_oid_text(), encoded)
+}
+
+fn encode_uuid_array_payload(values: Vec[Option[String]]) -> Option[Bytes] {
+    let mut encoded: Vec[Option[Bytes]] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let value: Option[String] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let v = match value {
+                Some(x) => x,
+                None => "",
+            };
+            let payload = parse_uuid_binary_payload(v);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded = vec.push(encoded, payload);
+            } else {
+                ok = false;
+            };
+        } else {
+            let null_payload: Option[Bytes] = None();
+            encoded = vec.push(encoded, null_payload);
+        };
+        i = i + 1;
+    };
+    if ok {
+        encode_array_payload_1d(pg_oid_uuid(), encoded)
+    } else {
+        None()
+    }
+}
+
+fn encode_jsonb_array_payload(values: Vec[Option[String]]) -> Option[Bytes] {
+    let mut encoded: Vec[Option[Bytes]] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let value: Option[String] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let v = match value {
+                Some(x) => x,
+                None => "",
+            };
+            let payload = encode_jsonb_payload(v);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded = vec.push(encoded, payload);
+            } else {
+                ok = false;
+            };
+        } else {
+            let null_payload: Option[Bytes] = None();
+            encoded = vec.push(encoded, null_payload);
+        };
+        i = i + 1;
+    };
+    if ok {
+        encode_array_payload_1d(pg_oid_jsonb(), encoded)
+    } else {
+        None()
+    }
+}
+
+fn encode_text_array_2d_payload(values: Vec[Vec[Option[String]]]) -> Option[Bytes] {
+    let mut rows: Vec[Vec[Option[Bytes]]] = vec.new_vec();
+    let mut i = 0;
+    while i < values.len {
+        let row = match vec.get(values, i) {
+            Some(v) => v,
+            None => empty_option_string_values(),
+        };
+        let mut encoded_row: Vec[Option[Bytes]] = vec.new_vec();
+        let mut j = 0;
+        while j < row.len {
+            let value: Option[String] = match vec.get(row, j) {
+                Some(v) => v,
+                None => None(),
+            };
+            let has_value = match value {
+                Some(_) => true,
+                None => false,
+            };
+            if has_value {
+                let v = match value {
+                    Some(x) => x,
+                    None => "",
+                };
+                encoded_row = vec.push(encoded_row, Some(bytes.from_string(v)));
+            } else {
+                let null_payload: Option[Bytes] = None();
+                encoded_row = vec.push(encoded_row, null_payload);
+            };
+            j = j + 1;
+        };
+        rows = vec.push(rows, encoded_row);
+        i = i + 1;
+    };
+    encode_array_payload_2d(pg_oid_text(), rows)
+}
+
+fn encode_int4_array_2d_payload(values: Vec[Vec[Option[Int]]]) -> Option[Bytes] {
+    let mut rows: Vec[Vec[Option[Bytes]]] = vec.new_vec();
+    let mut i = 0;
+    let mut ok = true;
+    while i < values.len && ok {
+        let row = match vec.get(values, i) {
+            Some(v) => v,
+            None => empty_option_int_values(),
+        };
+        let mut encoded_row: Vec[Option[Bytes]] = vec.new_vec();
+        let mut j = 0;
+        while j < row.len && ok {
+            let value: Option[Int] = match vec.get(row, j) {
+                Some(v) => v,
+                None => None(),
+            };
+            let has_value = match value {
+                Some(_) => true,
+                None => false,
+            };
+            if has_value {
+                let v = match value {
+                    Some(x) => x,
+                    None => 0,
+                };
+                let payload = encode_i32_payload(v);
+                let has_payload = match payload {
+                    Some(_) => true,
+                    None => false,
+                };
+                if has_payload {
+                    encoded_row = vec.push(encoded_row, payload);
+                } else {
+                    ok = false;
+                };
+            } else {
+                let null_payload: Option[Bytes] = None();
+                encoded_row = vec.push(encoded_row, null_payload);
+            };
+            j = j + 1;
+        };
+        rows = vec.push(rows, encoded_row);
+        i = i + 1;
+    };
+    if ok {
+        encode_array_payload_2d(pg_oid_int4(), rows)
+    } else {
+        None()
+    }
+}
+
+fn encode_point_payload_value(point: PgPoint) -> Option[Bytes] {
+    let x = encode_float8_payload(point.x);
+    let y = encode_float8_payload(point.y);
+    let has_x = match x {
+        Some(_) => true,
+        None => false,
+    };
+    let has_y = match y {
+        Some(_) => true,
+        None => false,
+    };
+    if has_x && has_y {
+        let buf = new_buffer(16);
+        let mut ok = payload_write_bytes(buf, match x { Some(v) => v, None => bytes.empty() });
+        if ok {
+            ok = payload_write_bytes(buf, match y { Some(v) => v, None => bytes.empty() });
+        } else {
+            ok = ok;
+        };
+        if ok {
+            Some(buffer_to_bytes(buf))
+        } else {
+            None()
+        }
+    } else {
+        None()
+    }
+}
+
+fn encode_line_payload_value(value: PgLine) -> Option[Bytes] {
+    let a = encode_float8_payload(value.a);
+    let b = encode_float8_payload(value.b);
+    let c = encode_float8_payload(value.c);
+    let has_a = match a {
+        Some(_) => true,
+        None => false,
+    };
+    let has_b = match b {
+        Some(_) => true,
+        None => false,
+    };
+    let has_c = match c {
+        Some(_) => true,
+        None => false,
+    };
+    let ready = has_a && has_b && has_c;
+    if !ready {
+        None()
+    } else {
+        let buf = new_buffer(24);
+        let mut ok = payload_write_bytes(buf, match a { Some(v) => v, None => bytes.empty() });
+        if ok {
+            ok = payload_write_bytes(buf, match b { Some(v) => v, None => bytes.empty() });
+        } else {
+            ok = ok;
+        };
+        if ok {
+            ok = payload_write_bytes(buf, match c { Some(v) => v, None => bytes.empty() });
+        } else {
+            ok = ok;
+        };
+        if ok {
+            Some(buffer_to_bytes(buf))
+        } else {
+            None()
+        }
+    }
+}
+
+fn encode_lseg_payload_value(value: PgLseg) -> Option[Bytes] {
+    let p1 = encode_point_payload_value(value.p1);
+    let p2 = encode_point_payload_value(value.p2);
+    let has_p1 = match p1 {
+        Some(_) => true,
+        None => false,
+    };
+    let has_p2 = match p2 {
+        Some(_) => true,
+        None => false,
+    };
+    if has_p1 && has_p2 {
+        let buf = new_buffer(32);
+        let mut ok = payload_write_bytes(buf, match p1 { Some(v) => v, None => bytes.empty() });
+        if ok {
+            ok = payload_write_bytes(buf, match p2 { Some(v) => v, None => bytes.empty() });
+        } else {
+            ok = ok;
+        };
+        if ok {
+            Some(buffer_to_bytes(buf))
+        } else {
+            None()
+        }
+    } else {
+        None()
+    }
+}
+
+fn encode_box_payload_value(value: PgBox) -> Option[Bytes] {
+    let high = encode_point_payload_value(value.high);
+    let low = encode_point_payload_value(value.low);
+    let has_high = match high {
+        Some(_) => true,
+        None => false,
+    };
+    let has_low = match low {
+        Some(_) => true,
+        None => false,
+    };
+    if has_high && has_low {
+        let buf = new_buffer(32);
+        let mut ok = payload_write_bytes(buf, match high { Some(v) => v, None => bytes.empty() });
+        if ok {
+            ok = payload_write_bytes(buf, match low { Some(v) => v, None => bytes.empty() });
+        } else {
+            ok = ok;
+        };
+        if ok {
+            Some(buffer_to_bytes(buf))
+        } else {
+            None()
+        }
+    } else {
+        None()
+    }
+}
+
+fn encode_path_payload_value(value: PgPath) -> Option[Bytes] {
+    if value.points.len <= 0 {
+        None()
+    } else {
+        let mut encoded_points: Vec[Bytes] = vec.new_vec();
+        let mut i = 0;
+        let mut ok = true;
+        while i < value.points.len && ok {
+            let point = match vec.get(value.points, i) {
+                Some(v) => v,
+                None => PgPoint {
+                    x: 0.0,
+                    y: 0.0,
+                },
+            };
+            let payload = encode_point_payload_value(point);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded_points = vec.push(
+                    encoded_points,
+                    match payload { Some(v) => v, None => bytes.empty() }
+                );
+            } else {
+                ok = false;
+            };
+            i = i + 1;
+        };
+        if !ok {
+            None()
+        } else {
+            let buf = new_buffer(5 + value.points.len * 16);
+            let mut wrote = payload_write_u8(buf, if value.closed { 1 } else { 0 });
+            if wrote {
+                wrote = payload_write_i32(buf, value.points.len);
+            } else {
+                wrote = wrote;
+            };
+            let mut j = 0;
+            while j < encoded_points.len && wrote {
+                let payload = match vec.get(encoded_points, j) {
+                    Some(v) => v,
+                    None => bytes.empty(),
+                };
+                wrote = payload_write_bytes(buf, payload);
+                j = j + 1;
+            };
+            if wrote {
+                Some(buffer_to_bytes(buf))
+            } else {
+                None()
+            }
+        }
+    }
+}
+
+fn encode_polygon_payload_value(value: PgPolygon) -> Option[Bytes] {
+    if value.points.len <= 0 {
+        None()
+    } else {
+        let mut encoded_points: Vec[Bytes] = vec.new_vec();
+        let mut i = 0;
+        let mut ok = true;
+        while i < value.points.len && ok {
+            let point = match vec.get(value.points, i) {
+                Some(v) => v,
+                None => PgPoint {
+                    x: 0.0,
+                    y: 0.0,
+                },
+            };
+            let payload = encode_point_payload_value(point);
+            let has_payload = match payload {
+                Some(_) => true,
+                None => false,
+            };
+            if has_payload {
+                encoded_points = vec.push(
+                    encoded_points,
+                    match payload { Some(v) => v, None => bytes.empty() }
+                );
+            } else {
+                ok = false;
+            };
+            i = i + 1;
+        };
+        if !ok {
+            None()
+        } else {
+            let buf = new_buffer(4 + value.points.len * 16);
+            let mut wrote = payload_write_i32(buf, value.points.len);
+            let mut j = 0;
+            while j < encoded_points.len && wrote {
+                let payload = match vec.get(encoded_points, j) {
+                    Some(v) => v,
+                    None => bytes.empty(),
+                };
+                wrote = payload_write_bytes(buf, payload);
+                j = j + 1;
+            };
+            if wrote {
+                Some(buffer_to_bytes(buf))
+            } else {
+                None()
+            }
+        }
+    }
+}
+
+fn encode_circle_payload_value(value: PgCircle) -> Option[Bytes] {
+    let center = encode_point_payload_value(value.center);
+    let radius = encode_float8_payload(value.radius);
+    let has_center = match center {
+        Some(_) => true,
+        None => false,
+    };
+    let has_radius = match radius {
+        Some(_) => true,
+        None => false,
+    };
+    if has_center && has_radius {
+        let buf = new_buffer(24);
+        let mut ok = payload_write_bytes(buf, match center { Some(v) => v, None => bytes.empty() });
+        if ok {
+            ok = payload_write_bytes(buf, match radius { Some(v) => v, None => bytes.empty() });
+        } else {
+            ok = ok;
+        };
+        if ok {
+            Some(buffer_to_bytes(buf))
+        } else {
+            None()
+        }
+    } else {
+        None()
+    }
+}
+
+fn typed_param_binary_payload(param: PgParam) -> Option[Bytes] {
+    match param {
+        ParamBool(value) => encode_bool_payload(value),
+        ParamInt(value) => encode_i32_payload(value),
+        ParamBytes(value) => Some(value),
+        ParamJson(value) => Some(bytes.from_string(value)),
+        ParamJsonb(value) => encode_jsonb_payload(value),
+        ParamUuid(value) => parse_uuid_binary_payload(value),
+        ParamDate(value) => encode_date_payload(value),
+        ParamTime(value) => encode_time_payload(value),
+        ParamTimetz(value) => encode_timetz_payload(value),
+        ParamTimestamp(value) => encode_timestamp_payload(value),
+        ParamTimestamptz(value) => encode_timestamptz_payload(value),
+        ParamInet(value) => encode_inet_payload(value, false),
+        ParamCidr(value) => encode_inet_payload(value, true),
+        ParamMacaddr(value) => encode_macaddr_payload(value),
+        ParamInt4Range(value) => encode_range_payload(value, pg_oid_int4()),
+        ParamInt8Range(value) => encode_range_payload(value, 20),
+        ParamTsRange(value) => encode_range_payload(value, pg_oid_timestamp()),
+        ParamTstzRange(value) => encode_range_payload(value, pg_oid_timestamptz()),
+        ParamDateRange(value) => encode_range_payload(value, pg_oid_date()),
+        ParamInt4MultiRange(values) => encode_multirange_payload(values, pg_oid_int4()),
+        ParamInt8MultiRange(values) => encode_multirange_payload(values, 20),
+        ParamTsMultiRange(values) => encode_multirange_payload(values, pg_oid_timestamp()),
+        ParamTstzMultiRange(values) => encode_multirange_payload(values, pg_oid_timestamptz()),
+        ParamDateMultiRange(values) => encode_multirange_payload(values, pg_oid_date()),
+        ParamPoint(value) => encode_point_payload_value(value),
+        ParamLine(value) => encode_line_payload_value(value),
+        ParamLseg(value) => encode_lseg_payload_value(value),
+        ParamBox(value) => encode_box_payload_value(value),
+        ParamPath(value) => encode_path_payload_value(value),
+        ParamPolygon(value) => encode_polygon_payload_value(value),
+        ParamCircle(value) => encode_circle_payload_value(value),
+        ParamBoolArray(values) => encode_bool_array_payload(values),
+        ParamInt2Array(values) => encode_int2_array_payload(values),
+        ParamInt8Array(values) => encode_int8_array_payload(values),
+        ParamFloat4Array(values) => encode_float4_array_payload(values),
+        ParamFloat8Array(values) => encode_float8_array_payload(values),
+        ParamByteaArray(values) => encode_bytea_array_payload(values),
+        ParamDateArray(values) => encode_date_array_payload(values),
+        ParamTimestamptzArray(values) => encode_timestamptz_array_payload(values),
+        ParamInetArray(values) => encode_inet_array_payload(values),
+        ParamTextArray(values) => encode_text_array_payload(values),
+        ParamIntArray(values) => encode_int4_array_payload(values),
+        ParamUuidArray(values) => encode_uuid_array_payload(values),
+        ParamTimestampArray(values) => encode_timestamp_array_payload(values),
+        ParamJsonbArray(values) => encode_jsonb_array_payload(values),
+        ParamTextArray2D(values) => encode_text_array_2d_payload(values),
+        ParamIntArray2D(values) => encode_int4_array_2d_payload(values),
+        _ => None(),
+    }
+}
+
+fn bind_param_format_code(param: PgParam) -> Int {
+    match typed_param_binary_payload(param) {
+        Some(_) => 1,
+        None => 0,
+    }
+}
+
+fn bind_params_require_explicit_formats(params: Vec[PgParam]) -> Bool {
+    let mut requires_explicit = false;
+    let mut i = 0;
+    while i < params.len && !requires_explicit {
+        let param: PgParam = match vec.get(params, i) {
+            Some(v) => v,
+            None => DbNull(),
+        };
+        if bind_param_format_code(param) != 0 {
+            requires_explicit = true;
+        } else {
+            requires_explicit = requires_explicit;
+        };
+        i = i + 1;
+    };
+    requires_explicit
+}
+
+fn encode_bind_param_format_codes(buf: ByteBuffer, params: Vec[PgParam]) -> Result[Int, PgError] {
+    let mut failed = false;
+    let mut failure = protocol_error("bind format code encode failed");
+    let mut i = 0;
+    while i < params.len && !failed {
+        let param: PgParam = match vec.get(params, i) {
+            Some(v) => v,
+            None => DbNull(),
+        };
+        let encoded = map_write(write_i16_be_i(buf, bind_param_format_code(param)));
+        if is_error(encoded) {
+            failed = true;
+            failure = error_of(encoded, failure);
+        } else {
+            failed = failed;
+        };
+        i = i + 1;
+    };
+    if failed {
+        Err(failure)
+    } else {
+        Ok(0)
+    }
+}
+
+fn encode_bind_param_bytes(buf: ByteBuffer, value: Bytes) -> Result[Int, PgError] {
+    let s1 = map_write(write_i32_be_i(buf, bytes.byte_len(value)));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("bind value length encode failed")))
+    } else {
+        let s2 = map_write(buf_write_bytes(buf, value));
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("bind value payload encode failed")))
+        } else {
+            Ok(0)
+        }
+    }
+}
+
+fn encode_bind_param_bool_binary(buf: ByteBuffer, value: Bool) -> Result[Int, PgError] {
+    let raw = if value { vec.vec_of(1) } else { vec.vec_of(0) };
+    match codec_bytes_from_int_values(raw) {
+        Ok(payload) => encode_bind_param_bytes(buf, payload),
+        Err(_) => Err(protocol_error("bind bool binary encode failed")),
+    }
+}
+
+fn encode_bind_param_int_binary(buf: ByteBuffer, value: Int) -> Result[Int, PgError] {
+    let tmp = new_buffer(4);
+    let wrote = map_write(write_i32_be_i(tmp, value));
+    if is_error(wrote) {
+        Err(error_of(wrote, protocol_error("bind int binary encode failed")))
+    } else {
+        encode_bind_param_bytes(buf, buffer_to_bytes(tmp))
+    }
+}
+
+fn encode_bind_param_utf8_binary(buf: ByteBuffer, value: String) -> Result[Int, PgError] {
+    encode_bind_param_bytes(buf, bytes.from_string(value))
+}
+
+fn encode_bind_param_jsonb_binary(buf: ByteBuffer, value: String) -> Result[Int, PgError] {
+    let body = bytes_to_int_values(bytes.from_string(value));
+    let raw = vec.append(vec.vec_of(1), body);
+    match codec_bytes_from_int_values(raw) {
+        Ok(payload) => encode_bind_param_bytes(buf, payload),
+        Err(_) => Err(protocol_error("bind jsonb binary encode failed")),
+    }
+}
+
+fn decode_hex_nibble(value: Int) -> Int {
+    if value >= 48 && value <= 57 {
+        value - 48
+    } else if value >= 65 && value <= 70 {
+        value - 55
+    } else if value >= 97 && value <= 102 {
+        value - 87
+    } else {
+        -1
+    }
+}
+
+fn parse_uuid_binary_payload(value: String) -> Option[Bytes] {
+    let raw = bytes_to_int_values(bytes.from_string(value));
+    let mut hex: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    let mut valid = true;
+    while i < raw.len && valid {
+        let ch = match vec.get(raw, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        if ch == 45 {
+            hex = hex;
+        } else {
+            let nibble = decode_hex_nibble(ch);
+            if nibble < 0 {
+                valid = false;
+            } else {
+                hex = vec.push(hex, nibble);
+            }
+        };
+        i = i + 1;
+    };
+
+    if !valid || hex.len != 32 {
+        None()
+    } else {
+        let mut out: Vec[Int] = vec.new_vec();
+        let mut j = 0;
+        while j < 32 {
+            let hi = match vec.get(hex, j) {
+                Some(v) => v,
+                None => -1,
+            };
+            let lo = match vec.get(hex, j + 1) {
+                Some(v) => v,
+                None => -1,
+            };
+            if hi < 0 || lo < 0 {
+                j = 32;
+            } else {
+                out = vec.push(out, hi * 16 + lo);
+                j = j + 2;
+            }
+        };
+        if out.len != 16 {
+            None()
+        } else {
+            match codec_bytes_from_int_values(out) {
+                Ok(parsed) => Some(parsed),
+                Err(_) => None(),
+            }
+        }
+    }
+}
+
+fn parse_ascii_int(value: String) -> Option[Int] {
+    match string.parse_int(string.trim(value)) {
+        Ok(v) => Some(v),
+        Err(_) => None(),
+    }
+}
+
+fn raw_slice_to_string(raw: Vec[Int], start: Int, end: Int, fallback: String) -> String {
+    if start < 0 || end < start || end > raw.len {
+        fallback
+    } else {
+        match codec_bytes_from_int_values(vec.slice(raw, start, end)) {
+            Ok(value) => bytes.to_string_lossy(value),
+            Err(_) => fallback,
+        }
+    }
+}
+
+fn parse_iso_date_parts(value: String) -> Option[Vec[Int]] {
+    let parts = string.split(string.trim(value), "-");
+    if parts.len != 3 {
+        None()
+    } else {
+        let y = parse_ascii_int(match vec.get(parts, 0) { Some(v) => v, None => "" });
+        let m = parse_ascii_int(match vec.get(parts, 1) { Some(v) => v, None => "" });
+        let d = parse_ascii_int(match vec.get(parts, 2) { Some(v) => v, None => "" });
+        match y {
+            Some(year) => match m {
+                Some(month) => match d {
+                    Some(day) => if month >= 1 && month <= 12 && day >= 1 && day <= 31 {
+                        Some(vec.append(vec.append(vec.vec_of(year), vec.vec_of(month)), vec.vec_of(day)))
+                    } else {
+                        None()
+                    },
+                    None => None(),
+                },
+                None => None(),
+            },
+            None => None(),
+        }
+    }
+}
+
+fn civil_to_days_since_unix(year: Int, month: Int, day: Int) -> Int {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = floor_div_by_positive(y, 400);
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn parse_date_days_since_pg_epoch(value: String) -> Option[Int] {
+    let parsed = parse_iso_date_parts(value);
+    let has_parts = match parsed {
+        Some(_) => true,
+        None => false,
+    };
+    if has_parts {
+        let parts = match parsed {
+            Some(v) => v,
+            None => vec.vec_of(0),
+        };
+        let year = match vec.get(parts, 0) { Some(v) => v, None => 0 };
+        let month = match vec.get(parts, 1) { Some(v) => v, None => 0 };
+        let day = match vec.get(parts, 2) { Some(v) => v, None => 0 };
+        let days_since_unix = civil_to_days_since_unix(year, month, day);
+        Some(days_since_unix - 10957)
+    } else {
+        None()
+    }
+}
+
+fn pow10(value: Int) -> Int {
+    let mut out = 1;
+    let mut i = 0;
+    while i < value {
+        out = out * 10;
+        i = i + 1;
+    };
+    out
+}
+
+fn parse_fractional_micros(value: String) -> Option[Int] {
+    let trimmed = string.trim(value);
+    if string.len(trimmed) == 0 {
+        Some(0)
+    } else {
+        let prefix = if string.len(trimmed) > 6 {
+            take_ascii_prefix(trimmed, 6)
+        } else {
+            trimmed
+        };
+        let parsed = parse_ascii_int(prefix);
+        let has_value = match parsed {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            let number = match parsed {
+                Some(v) => v,
+                None => 0,
+            };
+            let width = string.len(prefix);
+            if width >= 6 {
+                Some(number)
+            } else {
+                Some(number * pow10(6 - width))
+            }
+        } else {
+            None()
+        }
+    }
+}
+
+fn parse_time_micros(value: String) -> Option[Int] {
+    let parts = string.split(string.trim(value), ":");
+    if parts.len != 3 {
+        None()
+    } else {
+        let h = parse_ascii_int(match vec.get(parts, 0) { Some(v) => v, None => "" });
+        let m = parse_ascii_int(match vec.get(parts, 1) { Some(v) => v, None => "" });
+        let sec_token = match vec.get(parts, 2) { Some(v) => v, None => "" };
+        let sec_parts = string.split(sec_token, ".");
+        let s = parse_ascii_int(match vec.get(sec_parts, 0) { Some(v) => v, None => "" });
+        let frac = if sec_parts.len > 1 {
+            parse_fractional_micros(match vec.get(sec_parts, 1) { Some(v) => v, None => "" })
+        } else {
+            Some(0)
+        };
+        match h {
+            Some(hour) => match m {
+                Some(minute) => match s {
+                    Some(second) => match frac {
+                        Some(micros) => if hour >= 0 && hour <= 24 && minute >= 0 && minute < 60 && second >= 0 && second < 60 {
+                            Some((((hour * 60 + minute) * 60 + second) * 1000000) + micros)
+                        } else {
+                            None()
+                        },
+                        None => None(),
+                    },
+                    None => None(),
+                },
+                None => None(),
+            },
+            None => None(),
+        }
+    }
+}
+
+fn split_time_and_offset(value: String) -> Option[Vec[String]] {
+    let trimmed = string.trim(value);
+    let raw = bytes_to_int_values(bytes.from_string(trimmed));
+    if raw.len < 2 {
+        None()
+    } else {
+        let mut split_index = -1;
+        let mut i = 1;
+        while i < raw.len && split_index < 0 {
+            let ch = match vec.get(raw, i) {
+                Some(v) => v,
+                None => 0,
+            };
+            if ch == 43 || ch == 45 {
+                split_index = i;
+            } else {
+                split_index = split_index;
+            };
+            i = i + 1;
+        };
+        if split_index <= 0 {
+            None()
+        } else {
+            let time_part = raw_slice_to_string(raw, 0, split_index, trimmed);
+            let offset_part = raw_slice_to_string(raw, split_index, raw.len, "");
+            Some(vec.append(vec.vec_of(time_part), vec.vec_of(offset_part)))
+        }
+    }
+}
+
+fn parse_offset_seconds_east(value: String) -> Option[Int] {
+    let raw = bytes_to_int_values(bytes.from_string(string.trim(value)));
+    if raw.len < 2 {
+        None()
+    } else {
+        let sign_raw = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => 0,
+        };
+        let sign = if sign_raw == 43 {
+            1
+        } else if sign_raw == 45 {
+            -1
+        } else {
+            0
+        };
+        if sign == 0 {
+            None()
+        } else {
+            let body = raw_slice_to_string(raw, 1, raw.len, "");
+            let parts = string.split(body, ":");
+            let h = parse_ascii_int(match vec.get(parts, 0) { Some(v) => v, None => "" });
+            let m = if parts.len > 1 {
+                parse_ascii_int(match vec.get(parts, 1) { Some(v) => v, None => "" })
+            } else {
+                Some(0)
+            };
+            let s = if parts.len > 2 {
+                parse_ascii_int(match vec.get(parts, 2) { Some(v) => v, None => "" })
+            } else {
+                Some(0)
+            };
+            match h {
+                Some(hour) => match m {
+                    Some(minute) => match s {
+                        Some(second) => if hour >= 0 && minute >= 0 && minute < 60 && second >= 0 && second < 60 {
+                            Some(sign * (hour * 3600 + minute * 60 + second))
+                        } else {
+                            None()
+                        },
+                        None => None(),
+                    },
+                    None => None(),
+                },
+                None => None(),
+            }
+        }
+    }
+}
+
+fn split_timestamp_date_time(value: String) -> Option[Vec[String]] {
+    let trimmed = string.trim(value);
+    let space_parts = string.split(trimmed, " ");
+    if space_parts.len == 2 {
+        let date_part = match vec.get(space_parts, 0) { Some(v) => v, None => "" };
+        let time_part = match vec.get(space_parts, 1) { Some(v) => v, None => "" };
+        Some(vec.append(vec.vec_of(date_part), vec.vec_of(time_part)))
+    } else {
+        let t_parts = string.split(trimmed, "T");
+        if t_parts.len == 2 {
+            let date_part = match vec.get(t_parts, 0) { Some(v) => v, None => "" };
+            let time_part = match vec.get(t_parts, 1) { Some(v) => v, None => "" };
+            Some(vec.append(vec.vec_of(date_part), vec.vec_of(time_part)))
+        } else {
+            None()
+        }
+    }
+}
+
+fn parse_timestamp_micros_without_tz(value: String) -> Option[Int] {
+    let split = split_timestamp_date_time(value);
+    let has_split = match split {
+        Some(_) => true,
+        None => false,
+    };
+    if !has_split {
+        None()
+    } else {
+        let parts = match split {
+            Some(v) => v,
+            None => vec.vec_of(""),
+        };
+        let date_part = match vec.get(parts, 0) { Some(v) => v, None => "" };
+        let time_part = match vec.get(parts, 1) { Some(v) => v, None => "" };
+        let days = parse_date_days_since_pg_epoch(date_part);
+        let micros = parse_time_micros(time_part);
+        let has_days = match days {
+            Some(_) => true,
+            None => false,
+        };
+        let has_micros = match micros {
+            Some(_) => true,
+            None => false,
+        };
+        if has_days && has_micros {
+            let d = match days { Some(v) => v, None => 0 };
+            let t = match micros { Some(v) => v, None => 0 };
+            Some(d * 86400000000 + t)
+        } else {
+            None()
+        }
+    }
+}
+
+fn parse_timestamptz_micros(value: String) -> Option[Int] {
+    let split_dt = split_timestamp_date_time(value);
+    let has_split_dt = match split_dt {
+        Some(_) => true,
+        None => false,
+    };
+    if !has_split_dt {
+        None()
+    } else {
+        let parts = match split_dt {
+            Some(v) => v,
+            None => vec.vec_of(""),
+        };
+        let date_part = match vec.get(parts, 0) { Some(v) => v, None => "" };
+        let time_with_offset = match vec.get(parts, 1) { Some(v) => v, None => "" };
+        let days = parse_date_days_since_pg_epoch(date_part);
+        let split_tz = split_time_and_offset(time_with_offset);
+        let has_days = match days {
+            Some(_) => true,
+            None => false,
+        };
+        let has_split_tz = match split_tz {
+            Some(_) => true,
+            None => false,
+        };
+        if !has_days || !has_split_tz {
+            None()
+        } else {
+            let d = match days { Some(v) => v, None => 0 };
+            let tz_parts = match split_tz {
+                Some(v) => v,
+                None => vec.vec_of(""),
+            };
+            let time_part = match vec.get(tz_parts, 0) { Some(v) => v, None => "" };
+            let offset_part = match vec.get(tz_parts, 1) { Some(v) => v, None => "" };
+            let micros = parse_time_micros(time_part);
+            let offset = parse_offset_seconds_east(offset_part);
+            let has_micros = match micros {
+                Some(_) => true,
+                None => false,
+            };
+            let has_offset = match offset {
+                Some(_) => true,
+                None => false,
+            };
+            if has_micros && has_offset {
+                let t = match micros { Some(v) => v, None => 0 };
+                let off = match offset { Some(v) => v, None => 0 };
+                Some(d * 86400000000 + t - off * 1000000)
+            } else {
+                None()
+            }
+        }
+    }
+}
+
+fn encode_i16_payload(value: Int) -> Option[Bytes] {
+    let tmp = new_buffer(2);
+    let wrote = map_write(write_i16_be_i(tmp, value));
+    if is_error(wrote) {
+        None()
+    } else {
+        Some(buffer_to_bytes(tmp))
+    }
+}
+
+fn encode_i32_payload(value: Int) -> Option[Bytes] {
+    let tmp = new_buffer(4);
+    let wrote = map_write(write_i32_be_i(tmp, value));
+    if is_error(wrote) {
+        None()
+    } else {
+        Some(buffer_to_bytes(tmp))
+    }
+}
+
+fn encode_i64_payload(value: Int) -> Option[Bytes] {
+    let tmp = new_buffer(8);
+    let wrote = map_write(write_i64_be_i(tmp, value));
+    if is_error(wrote) {
+        None()
+    } else {
+        Some(buffer_to_bytes(tmp))
+    }
+}
+
+fn encode_date_payload(value: String) -> Option[Bytes] {
+    match parse_date_days_since_pg_epoch(value) {
+        Some(days) => encode_i32_payload(days),
+        None => None(),
+    }
+}
+
+fn encode_time_payload(value: String) -> Option[Bytes] {
+    match parse_time_micros(value) {
+        Some(micros) => encode_i64_payload(micros),
+        None => None(),
+    }
+}
+
+fn encode_timetz_payload(value: String) -> Option[Bytes] {
+    let split = split_time_and_offset(value);
+    let has_split = match split {
+        Some(_) => true,
+        None => false,
+    };
+    if !has_split {
+        None()
+    } else {
+        let parts = match split {
+            Some(v) => v,
+            None => vec.vec_of(""),
+        };
+        let time_part = match vec.get(parts, 0) { Some(v) => v, None => "" };
+        let offset_part = match vec.get(parts, 1) { Some(v) => v, None => "" };
+        let micros = parse_time_micros(time_part);
+        let offset_east = parse_offset_seconds_east(offset_part);
+        let has_micros = match micros {
+            Some(_) => true,
+            None => false,
+        };
+        let has_offset = match offset_east {
+            Some(_) => true,
+            None => false,
+        };
+        if !has_micros || !has_offset {
+            None()
+        } else {
+            let micro_value = match micros { Some(v) => v, None => 0 };
+            let offset_seconds = match offset_east { Some(v) => v, None => 0 };
+            let tmp = new_buffer(12);
+            let s1 = map_write(write_i64_be_i(tmp, micro_value));
+            if is_error(s1) {
+                None()
+            } else {
+                let s2 = map_write(write_i32_be_i(tmp, 0 - offset_seconds));
+                if is_error(s2) {
+                    None()
+                } else {
+                    Some(buffer_to_bytes(tmp))
+                }
+            }
+        }
+    }
+}
+
+fn encode_timestamp_payload(value: String) -> Option[Bytes] {
+    match parse_timestamp_micros_without_tz(value) {
+        Some(micros) => encode_i64_payload(micros),
+        None => None(),
+    }
+}
+
+fn encode_timestamptz_payload(value: String) -> Option[Bytes] {
+    match parse_timestamptz_micros(value) {
+        Some(micros) => encode_i64_payload(micros),
+        None => None(),
+    }
+}
+
+fn parse_ipv4_octets(value: String) -> Option[Vec[Int]] {
+    let parts = string.split(string.trim(value), ".");
+    if parts.len != 4 {
+        None()
+    } else {
+        let mut out: Vec[Int] = vec.new_vec();
+        let mut ok = true;
+        let mut i = 0;
+        while i < 4 && ok {
+            let token = match vec.get(parts, i) {
+                Some(v) => v,
+                None => "",
+            };
+            let parsed = parse_ascii_int(token);
+            let has_value = match parsed {
+                Some(_) => true,
+                None => false,
+            };
+            if has_value {
+                let value = match parsed {
+                    Some(v) => v,
+                    None => -1,
+                };
+                if value >= 0 && value <= 255 {
+                    out = vec.push(out, value);
+                } else {
+                    ok = false;
+                }
+            } else {
+                ok = false;
+            };
+            i = i + 1;
+        };
+        if ok {
+            Some(out)
+        } else {
+            None()
+        }
+    }
+}
+
+fn encode_inet_payload(value: String, force_cidr: Bool) -> Option[Bytes] {
+    let trimmed = string.trim(value);
+    if string.contains(trimmed, ":") {
+        None()
+    } else {
+        let parts = string.split(trimmed, "/");
+        let host = match vec.get(parts, 0) {
+            Some(v) => v,
+            None => "",
+        };
+        let default_bits = 32;
+        let bits = if parts.len > 1 {
+            parse_ascii_int(match vec.get(parts, 1) { Some(v) => v, None => "" })
+        } else {
+            Some(default_bits)
+        };
+        let has_bits = match bits {
+            Some(_) => true,
+            None => false,
+        };
+        if !has_bits {
+            None()
+        } else {
+            let mask_bits = match bits {
+                Some(v) => v,
+                None => 0,
+            };
+            if mask_bits < 0 || mask_bits > 32 {
+                None()
+            } else {
+                let parsed = parse_ipv4_octets(host);
+                let has_octets = match parsed {
+                    Some(_) => true,
+                    None => false,
+                };
+                if !has_octets {
+                    None()
+                } else {
+                    let octets = match parsed {
+                        Some(v) => v,
+                        None => vec.vec_of(0),
+                    };
+                    let mut raw: Vec[Int] = vec.new_vec();
+                    raw = vec.push(raw, 2);
+                    raw = vec.push(raw, mask_bits);
+                    raw = vec.push(raw, if force_cidr { 1 } else { 0 });
+                    raw = vec.push(raw, 4);
+                    let mut i = 0;
+                    while i < octets.len {
+                        raw = vec.push(raw, match vec.get(octets, i) { Some(v) => v, None => 0 });
+                        i = i + 1;
+                    };
+                    match codec_bytes_from_int_values(raw) {
+                        Ok(payload) => Some(payload),
+                        Err(_) => None(),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn parse_hex_byte_string(token: String) -> Option[Int] {
+    let trimmed = string.trim(token);
+    let raw = bytes_to_int_values(bytes.from_string(trimmed));
+    if raw.len != 2 {
+        None()
+    } else {
+        let hi = decode_hex_nibble(match vec.get(raw, 0) { Some(v) => v, None => -1 });
+        let lo = decode_hex_nibble(match vec.get(raw, 1) { Some(v) => v, None => -1 });
+        if hi < 0 || lo < 0 {
+            None()
+        } else {
+            Some(hi * 16 + lo)
+        }
+    }
+}
+
+fn encode_macaddr_payload(value: String) -> Option[Bytes] {
+    let normalized = string.replace(string.trim(value), "-", ":");
+    let parts = string.split(normalized, ":");
+    if parts.len != 6 {
+        None()
+    } else {
+        let mut raw: Vec[Int] = vec.new_vec();
+        let mut ok = true;
+        let mut i = 0;
+        while i < 6 && ok {
+            let token = match vec.get(parts, i) {
+                Some(v) => v,
+                None => "",
+            };
+            let parsed = parse_hex_byte_string(token);
+            let has_value = match parsed {
+                Some(_) => true,
+                None => false,
+            };
+            if has_value {
+                let parsed_value = match parsed {
+                    Some(v) => v,
+                    None => 0,
+                };
+                raw = vec.push(raw, parsed_value);
+            } else {
+                ok = false;
+            };
+            i = i + 1;
+        };
+        if ok {
+            match codec_bytes_from_int_values(raw) {
+                Ok(payload) => Some(payload),
+                Err(_) => None(),
+            }
+        } else {
+            None()
+        }
+    }
+}
+
+fn encode_bind_param_typed(buf: ByteBuffer, param: PgParam) -> Result[Int, PgError] {
+    let payload = typed_param_binary_payload(param);
+    match payload {
+        Some(binary_payload) => encode_bind_param_bytes(buf, binary_payload),
+        None => encode_bind_param(buf, param_to_text(param)),
+    }
+}
+
+fn encode_bind_result_formats(buf: ByteBuffer, binary_results: Bool) -> Result[Int, PgError] {
+    if binary_results {
+        let s1 = map_write(write_i16_be_i(buf, 1));
+        if is_error(s1) {
+            Err(error_of(s1, protocol_error("bind result format count encode failed")))
+        } else {
+            let s2 = map_write(write_i16_be_i(buf, pg_format_binary()));
+            if is_error(s2) {
+                Err(error_of(s2, protocol_error("bind result format code encode failed")))
+            } else {
+                Ok(0)
+            }
+        }
+    } else {
+        let s = map_write(write_i16_be_i(buf, 0));
+        if is_error(s) {
+            Err(error_of(s, protocol_error("bind result format count encode failed")))
+        } else {
+            Ok(0)
+        }
+    }
+}
+
+fn encode_bind_typed_after_param_formats(buf: ByteBuffer, params: Vec[PgParam], binary_results: Bool) -> Result[Bytes, PgError] {
+    let s1 = map_write(write_i16_be_i(buf, params.len));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("bind param count encode failed")))
+    } else {
+        let mut failed = false;
+        let mut failure = protocol_error("bind param encode failed");
+        let mut i = 0;
+        while i < params.len && !failed {
+            let param: PgParam = match vec.get(params, i) {
+                Some(v) => v,
+                None => DbNull(),
+            };
+            let encoded = encode_bind_param_typed(buf, param);
+            if is_error(encoded) {
+                failed = true;
+                failure = error_of(encoded, failure);
+            } else {
+                failed = failed;
+            };
+            i = i + 1;
+        };
+
+        if failed {
+            Err(failure)
+        } else {
+            let s2 = encode_bind_result_formats(buf, binary_results);
+            if is_error(s2) {
+                Err(error_of(s2, protocol_error("bind result format count encode failed")))
+            } else {
+                encode_typed_message(66, buffer_to_bytes(buf))
+            }
+        }
+    }
+}
+
+fn encode_bind_typed_with_buffer(buf: ByteBuffer, portal: String, statement_name: String, params: Vec[PgParam], binary_results: Bool) -> Result[Bytes, PgError] {
+    let s1 = map_write(buf_write_cstring(buf, portal));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("bind portal encode failed")))
+    } else {
+        let s2 = map_write(buf_write_cstring(buf, statement_name));
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("bind statement name encode failed")))
+        } else {
+            let requires_explicit_formats = bind_params_require_explicit_formats(params);
+            let format_count = if requires_explicit_formats {
+                params.len
+            } else {
+                0
+            };
+            let s3 = map_write(write_i16_be_i(buf, format_count));
+            if is_error(s3) {
+                Err(error_of(s3, protocol_error("bind format count encode failed")))
+            } else {
+                if requires_explicit_formats {
+                    let s4 = encode_bind_param_format_codes(buf, params);
+                    if is_error(s4) {
+                        Err(error_of(s4, protocol_error("bind format code encode failed")))
+                    } else {
+                        encode_bind_typed_after_param_formats(buf, params, binary_results)
+                    }
+                } else {
+                    encode_bind_typed_after_param_formats(buf, params, binary_results)
+                }
+            }
+        }
+    }
+}
+
+fn encode_bind_with_buffer(buf: ByteBuffer, portal: String, statement_name: String, params: Vec[Option[String]]) -> Result[Bytes, PgError] {
+    let s1 = map_write(buf_write_cstring(buf, portal));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("bind portal encode failed")))
+    } else {
+        let s2 = map_write(buf_write_cstring(buf, statement_name));
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("bind statement name encode failed")))
+        } else {
+            let s3 = map_write(write_i16_be_i(buf, 0));
+            if is_error(s3) {
+                Err(error_of(s3, protocol_error("bind format count encode failed")))
+            } else {
+                let s4 = map_write(write_i16_be_i(buf, params.len));
+                if is_error(s4) {
+                    Err(error_of(s4, protocol_error("bind param count encode failed")))
+                } else {
+                    let mut failed = false;
+                    let mut failure = protocol_error("bind param encode failed");
+                    let mut i = 0;
+                    while i < params.len && !failed {
+                        let maybe: Option[String] = match vec.get(params, i) {
+                            Some(v) => v,
+                            None => None(),
+                        };
+                        let encoded = encode_bind_param(buf, maybe);
+                        if is_error(encoded) {
+                            failed = true;
+                            failure = error_of(encoded, failure);
+                        } else {
+                            failed = failed;
+                        };
+                        i = i + 1;
+                    };
+
+                    if failed {
+                        Err(failure)
+                    } else {
+                        let s5 = map_write(write_i16_be_i(buf, 0));
+                        if is_error(s5) {
+                            Err(error_of(s5, protocol_error("bind result format count encode failed")))
+                        } else {
+                            encode_typed_message(66, buffer_to_bytes(buf))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn encode_bind_param(buf: ByteBuffer, maybe: Option[String]) -> Result[Int, PgError] {
+    let has_value = match maybe {
+        Some(_) => true,
+        None => false,
+    };
+    if has_value {
+        let value = match maybe {
+            Some(v) => v,
+            None => "",
+        };
+        let data = bytes.from_string(value);
+        let s1 = map_write(write_i32_be_i(buf, bytes.byte_len(data)));
+        if is_error(s1) {
+            Err(error_of(s1, protocol_error("bind value length encode failed")))
+        } else {
+            let s2 = map_write(buf_write_bytes(buf, data));
+            if is_error(s2) {
+                Err(error_of(s2, protocol_error("bind value payload encode failed")))
+            } else {
+                Ok(0)
+            }
+        }
+    } else {
+        let s1 = map_write(write_i32_be_i(buf, -1));
+        if is_error(s1) {
+            Err(error_of(s1, protocol_error("bind null marker encode failed")))
+        } else {
+            Ok(0)
+        }
+    }
+}
+
+pub fn encode_describe_statement_message(statement_name: String) -> Result[Bytes, PgError] {
+    match new_growable_buffer(16 + string.len(statement_name), 8192) {
+        Ok(buffer_value) => encode_describe_with_buffer(buffer_value, statement_name),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn encode_describe_with_buffer(buf: ByteBuffer, statement_name: String) -> Result[Bytes, PgError] {
+    let s1 = map_write(write_u8_i(buf, 83));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("describe target kind encode failed")))
+    } else {
+        let s2 = map_write(buf_write_cstring(buf, statement_name));
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("describe statement name encode failed")))
+        } else {
+            encode_typed_message(68, buffer_to_bytes(buf))
+        }
+    }
+}
+
+pub fn encode_describe_portal_message(portal: String) -> Result[Bytes, PgError] {
+    match new_growable_buffer(16 + string.len(portal), 8192) {
+        Ok(buffer_value) => encode_describe_portal_with_buffer(buffer_value, portal),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn encode_describe_portal_with_buffer(buf: ByteBuffer, portal: String) -> Result[Bytes, PgError] {
+    let s1 = map_write(write_u8_i(buf, 80));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("describe target kind encode failed")))
+    } else {
+        let s2 = map_write(buf_write_cstring(buf, portal));
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("describe portal name encode failed")))
+        } else {
+            encode_typed_message(68, buffer_to_bytes(buf))
+        }
+    }
+}
+
+pub fn encode_close_statement_message(statement_name: String) -> Result[Bytes, PgError] {
+    match new_growable_buffer(16 + string.len(statement_name), 8192) {
+        Ok(buffer_value) => encode_close_with_buffer(buffer_value, statement_name),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn encode_close_with_buffer(buf: ByteBuffer, statement_name: String) -> Result[Bytes, PgError] {
+    let s1 = map_write(write_u8_i(buf, 83));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("close target kind encode failed")))
+    } else {
+        let s2 = map_write(buf_write_cstring(buf, statement_name));
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("close statement name encode failed")))
+        } else {
+            encode_typed_message(67, buffer_to_bytes(buf))
+        }
+    }
+}
+
+pub fn encode_execute_message(portal: String, max_rows: Int) -> Result[Bytes, PgError] {
+    match new_growable_buffer(16 + string.len(portal), 8192) {
+        Ok(buffer_value) => encode_execute_with_buffer(buffer_value, portal, max_rows),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn encode_execute_with_buffer(buf: ByteBuffer, portal: String, max_rows: Int) -> Result[Bytes, PgError] {
+    let s1 = map_write(buf_write_cstring(buf, portal));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("execute portal encode failed")))
+    } else {
+        let s2 = map_write(write_i32_be_i(buf, max_rows));
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("execute max_rows encode failed")))
+        } else {
+            encode_typed_message(69, buffer_to_bytes(buf))
+        }
+    }
+}
+
+pub fn encode_sync_message() -> Result[Bytes, PgError] {
+    encode_typed_message(83, bytes.empty())
+}
+
+pub fn encode_sasl_initial_response(mechanism: String, first_message: String) -> Result[Bytes, PgError] {
+    match new_growable_buffer(32 + string.len(mechanism) + string.len(first_message), 65536) {
+        Ok(buffer_value) => encode_sasl_initial_with_buffer(buffer_value, mechanism, first_message),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn encode_sasl_initial_with_buffer(buf: ByteBuffer, mechanism: String, first_message: String) -> Result[Bytes, PgError] {
+    let s1 = map_write(buf_write_cstring(buf, mechanism));
+    if is_error(s1) {
+        Err(error_of(s1, protocol_error("sasl mechanism encode failed")))
+    } else {
+        let first = bytes.from_string(first_message);
+        let s2 = map_write(write_i32_be_i(buf, bytes.byte_len(first)));
+        if is_error(s2) {
+            Err(error_of(s2, protocol_error("sasl initial length encode failed")))
+        } else {
+            let s3 = map_write(buf_write_bytes(buf, first));
+            if is_error(s3) {
+                Err(error_of(s3, protocol_error("sasl initial payload encode failed")))
+            } else {
+                encode_typed_message(112, buffer_to_bytes(buf))
+            }
+        }
+    }
+}
+
+pub fn encode_sasl_response(final_message: String) -> Result[Bytes, PgError] {
+    encode_typed_message(112, bytes.from_string(final_message))
+}
+
+pub fn parse_auth_code(payload: Bytes) -> Result[Int, PgError] {
+    let buf = buffer_from_bytes(payload);
+    map_read_i32(buf_read_i32_be(buf))
+}
+
+pub fn parse_auth_salt(payload: Bytes) -> Result[Bytes, PgError] {
+    let buf = buffer_from_bytes(payload);
+    match map_read_i32(buf_read_i32_be(buf)) {
+        Ok(kind) => parse_auth_salt_with_kind(buf, kind),
+        Err(err) => Err(err),
+    }
+}
+
+fn parse_auth_salt_with_kind(buf: ByteBuffer, kind: Int) -> Result[Bytes, PgError] {
+    if kind == auth_md5_code() {
+        match buf_read_bytes(buf, 4) {
+            Ok(v) => Ok(v),
+            Err(err) => Err(from_buffer(err)),
+        }
+    } else {
+        Err(auth_error("expected MD5 auth payload"))
+    }
+}
+
+pub fn parse_auth_text(payload: Bytes) -> Result[String, PgError] {
+    let buf = buffer_from_bytes(payload);
+    match map_read_i32(buf_read_i32_be(buf)) {
+        Ok(_) => parse_auth_text_after_code(buf),
+        Err(err) => Err(err),
+    }
+}
+
+fn parse_auth_text_after_code(buf: ByteBuffer) -> Result[String, PgError] {
+    let remaining = buf_remaining(buf);
+    if remaining <= 0 {
+        Ok("")
+    } else {
+        match buf_read_bytes(buf, remaining) {
+            Ok(data) => Ok(bytes.to_string_lossy(trim_trailing_nul(data))),
+            Err(err) => Err(from_buffer(err)),
+        }
+    }
+}
+
+fn trim_trailing_nul(data: Bytes) -> Bytes {
+    let values = bytes_to_int_values(data);
+    if values.len == 0 {
+        bytes.empty()
+    } else {
+        let last = match vec.get(values, values.len - 1) {
+            Some(v) => v,
+            None => -1,
+        };
+        if last == 0 {
+            trim_last(values)
+        } else {
+            data
+        }
+    }
+}
+
+fn trim_last(values: Vec[Int]) -> Bytes {
+    let mut out: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    while i < values.len - 1 {
+        let v = match vec.get(values, i) {
+            Some(x) => x,
+            None => 0,
+        };
+        out = vec.push(out, v);
+        i = i + 1;
+    };
+    match codec_bytes_from_int_values(out) {
+        Ok(v) => v,
+        Err(_) => bytes.empty(),
+    }
+}
+
+pub fn parse_parameter_status(payload: Bytes) -> Result[PgParameterStatus, PgError] {
+    let buf = buffer_from_bytes(payload);
+    match map_read_cstring(buf_read_cstring(buf)) {
+        Ok(key) => parse_parameter_status_value(buf, key),
+        Err(err) => Err(err),
+    }
+}
+
+fn parse_parameter_status_value(buf: ByteBuffer, key: String) -> Result[PgParameterStatus, PgError] {
+    match map_read_cstring(buf_read_cstring(buf)) {
+        Ok(value) => Ok(PgParameterStatus { key: key, value: value }),
+        Err(err) => Err(err),
+    }
+}
+
+pub fn parse_backend_key_data(payload: Bytes) -> Result[Vec[Int], PgError] {
+    let buf = buffer_from_bytes(payload);
+    match map_read_i32(buf_read_i32_be(buf)) {
+        Ok(pid) => parse_backend_key_secret_value(buf, pid),
+        Err(err) => Err(err),
+    }
+}
+
+fn parse_backend_key_secret_value(buf: ByteBuffer, pid: Int) -> Result[Vec[Int], PgError] {
+    match map_read_i32(buf_read_i32_be(buf)) {
+        Ok(key) => Ok(vec.append(vec.vec_of(pid), vec.vec_of(key))),
+        Err(err) => Err(err),
+    }
+}
+
+pub fn parse_ready_status(payload: Bytes) -> Result[Int, PgError] {
+    let buf = buffer_from_bytes(payload);
+    map_read_u8(buf_read_u8(buf))
+}
+
+pub fn parse_server_error(payload: Bytes) -> Result[PgServerError, PgError] {
+    let buf = buffer_from_bytes(payload);
+    let mut out = empty_server_error();
+    let mut done = false;
+    let mut failed = false;
+    let mut failure = protocol_error("failed to parse server error");
+
+    while !done && !failed {
+        let code_raw = map_read_u8(buf_read_u8(buf));
+        if is_error(code_raw) {
+            failed = true;
+            failure = error_of(code_raw, failure);
+        } else {
+            let code = match code_raw {
+                Ok(v) => v,
+                Err(_) => 0,
+            };
+            if code == 0 {
+                done = true;
+            } else {
+                let value_raw = map_read_cstring(buf_read_cstring(buf));
+                if is_error(value_raw) {
+                    failed = true;
+                    failure = error_of(value_raw, failure);
+                } else {
+                    let value = match value_raw {
+                        Ok(v) => v,
+                        Err(_) => "",
+                    };
+                    out = apply_server_error_field(out, code, value);
+                }
+            }
+        }
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(out)
+    }
+}
+
+fn apply_server_error_field(out: PgServerError, code: Int, value: String) -> PgServerError {
+    let mut severity = out.severity;
+    let mut severity_localized = out.severity_localized;
+    let mut sqlstate = out.code;
+    let mut message = out.message;
+    let mut detail = out.detail;
+    let mut hint = out.hint;
+    let mut position = out.position;
+    let mut internal_position = out.internal_position;
+    let mut internal_query = out.internal_query;
+    let mut where_context = out.where_context;
+    let mut schema = out.schema;
+    let mut table = out.table;
+    let mut column = out.column;
+    let mut datatype = out.datatype;
+    let mut constraint = out.constraint;
+    let mut file = out.file;
+    let mut source_line = out.source_line;
+    let mut routine = out.routine;
+
+    if code == 83 {
+        severity_localized = value;
+        if string.len(severity) == 0 {
+            severity = severity_localized;
+        } else {
+            ()
+        };
+    } else if code == 67 {
+        sqlstate = value;
+    } else if code == 77 {
+        message = value;
+    } else if code == 68 {
+        detail = value;
+    } else if code == 72 {
+        hint = value;
+    } else if code == 86 {
+        severity = value;
+    } else if code == 80 {
+        position = value;
+    } else if code == 112 {
+        internal_position = value;
+    } else if code == 113 {
+        internal_query = value;
+    } else if code == 87 {
+        where_context = value;
+    } else if code == 115 {
+        schema = value;
+    } else if code == 116 {
+        table = value;
+    } else if code == 99 {
+        column = value;
+    } else if code == 100 {
+        datatype = value;
+    } else if code == 110 {
+        constraint = value;
+    } else if code == 70 {
+        file = value;
+    } else if code == 76 {
+        source_line = value;
+    } else if code == 82 {
+        routine = value;
+    } else {
+        ()
+    };
+
+    PgServerError {
+        severity: severity,
+        severity_localized: severity_localized,
+        code: sqlstate,
+        message: message,
+        detail: detail,
+        hint: hint,
+        position: position,
+        internal_position: internal_position,
+        internal_query: internal_query,
+        where_context: where_context,
+        schema: schema,
+        table: table,
+        column: column,
+        datatype: datatype,
+        constraint: constraint,
+        file: file,
+        source_line: source_line,
+        routine: routine,
+    }
+}
+
+pub fn parse_row_description(payload: Bytes) -> Result[Vec[PgColumn], PgError] {
+    let buf = buffer_from_bytes(payload);
+    match map_read_i16(buf_read_i16_be(buf)) {
+        Ok(count) => parse_row_description_columns(buf, count),
+        Err(err) => Err(err),
+    }
+}
+
+fn parse_row_description_columns(buf: ByteBuffer, count: Int) -> Result[Vec[PgColumn], PgError] {
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    let mut i = 0;
+    let mut failed = false;
+    let mut failure = protocol_error("row description parse failed");
+
+    while i < count && !failed {
+        let parsed = parse_one_column(buf);
+        if is_error(parsed) {
+            failed = true;
+            failure = error_of(parsed, failure);
+        } else {
+            let col = match parsed {
+                Ok(v) => v,
+                Err(_) => PgColumn {
+                    name: "",
+                    table_oid: 0,
+                    attr_number: 0,
+                    type_oid: 0,
+                    type_size: 0,
+                    type_modifier: 0,
+                    format_code: 0,
+                },
+            };
+            cols = vec.push(cols, col);
+        };
+        i = i + 1;
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(cols)
+    }
+}
+
+fn parse_one_column(buf: ByteBuffer) -> Result[PgColumn, PgError] {
+    let name = map_read_cstring(buf_read_cstring(buf));
+    if is_error(name) {
+        Err(error_of(name, protocol_error("column name decode failed")))
+    } else {
+        let table_oid = map_read_i32(buf_read_i32_be(buf));
+        if is_error(table_oid) {
+            Err(error_of(table_oid, protocol_error("column table_oid decode failed")))
+        } else {
+            let attr_number = map_read_i16(buf_read_i16_be(buf));
+            if is_error(attr_number) {
+                Err(error_of(attr_number, protocol_error("column attr_number decode failed")))
+            } else {
+                let type_oid = map_read_i32(buf_read_i32_be(buf));
+                if is_error(type_oid) {
+                    Err(error_of(type_oid, protocol_error("column type_oid decode failed")))
+                } else {
+                    let type_size = map_read_i16(buf_read_i16_be(buf));
+                    if is_error(type_size) {
+                        Err(error_of(type_size, protocol_error("column type_size decode failed")))
+                    } else {
+                        let type_modifier = map_read_i32(buf_read_i32_be(buf));
+                        if is_error(type_modifier) {
+                            Err(error_of(type_modifier, protocol_error("column type_modifier decode failed")))
+                        } else {
+                            let format_code = map_read_i16(buf_read_i16_be(buf));
+                            if is_error(format_code) {
+                                Err(error_of(format_code, protocol_error("column format_code decode failed")))
+                            } else {
+                                Ok(PgColumn {
+                                    name: match name { Ok(v) => v, Err(_) => "" },
+                                    table_oid: match table_oid { Ok(v) => v, Err(_) => 0 },
+                                    attr_number: match attr_number { Ok(v) => v, Err(_) => 0 },
+                                    type_oid: match type_oid { Ok(v) => v, Err(_) => 0 },
+                                    type_size: match type_size { Ok(v) => v, Err(_) => 0 },
+                                    type_modifier: match type_modifier { Ok(v) => v, Err(_) => 0 },
+                                    format_code: match format_code { Ok(v) => v, Err(_) => 0 },
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn fallback_data_row_column() -> PgColumn {
+    PgColumn {
+        name: "",
+        table_oid: 0,
+        attr_number: 0,
+        type_oid: 0,
+        type_size: 0,
+        type_modifier: 0,
+        format_code: pg_format_text(),
+    }
+}
+
+fn hex_digit(value: Int) -> String {
+    if value == 0 {
+        "0"
+    } else if value == 1 {
+        "1"
+    } else if value == 2 {
+        "2"
+    } else if value == 3 {
+        "3"
+    } else if value == 4 {
+        "4"
+    } else if value == 5 {
+        "5"
+    } else if value == 6 {
+        "6"
+    } else if value == 7 {
+        "7"
+    } else if value == 8 {
+        "8"
+    } else if value == 9 {
+        "9"
+    } else if value == 10 {
+        "a"
+    } else if value == 11 {
+        "b"
+    } else if value == 12 {
+        "c"
+    } else if value == 13 {
+        "d"
+    } else if value == 14 {
+        "e"
+    } else {
+        "f"
+    }
+}
+
+fn hex_pair(value: Int) -> String {
+    let normalized = if value < 0 {
+        0
+    } else if value > 255 {
+        255
+    } else {
+        value
+    };
+    codec_concat2(
+        hex_digit(normalized / 16),
+        hex_digit(normalized % 16)
+    )
+}
+
+fn bytes_to_hex_text_prefixed(data: Bytes) -> String {
+    let raw = bytes_to_int_values(data);
+    let mut out = "\\x";
+    let mut i = 0;
+    while i < raw.len {
+        let b = match vec.get(raw, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        out = codec_concat2(out, hex_pair(b));
+        i = i + 1;
+    };
+    out
+}
+
+fn parse_i16_signed(raw: Vec[Int], offset: Int) -> Option[Int] {
+    if offset < 0 || offset + 1 >= raw.len {
+        None()
+    } else {
+        let hi = match vec.get(raw, offset) {
+            Some(v) => v,
+            None => 0,
+        };
+        let lo = match vec.get(raw, offset + 1) {
+            Some(v) => v,
+            None => 0,
+        };
+        let signed_hi = if hi >= 128 {
+            hi - 256
+        } else {
+            hi
+        };
+        Some(signed_hi * 256 + lo)
+    }
+}
+
+fn parse_u16(raw: Vec[Int], offset: Int) -> Option[Int] {
+    if offset < 0 || offset + 1 >= raw.len {
+        None()
+    } else {
+        let hi = match vec.get(raw, offset) {
+            Some(v) => v,
+            None => 0,
+        };
+        let lo = match vec.get(raw, offset + 1) {
+            Some(v) => v,
+            None => 0,
+        };
+        Some(hi * 256 + lo)
+    }
+}
+
+fn parse_i32_signed(raw: Vec[Int], offset: Int) -> Option[Int] {
+    if offset < 0 || offset + 3 >= raw.len {
+        None()
+    } else {
+        let b0 = match vec.get(raw, offset) {
+            Some(v) => v,
+            None => 0,
+        };
+        let b1 = match vec.get(raw, offset + 1) {
+            Some(v) => v,
+            None => 0,
+        };
+        let b2 = match vec.get(raw, offset + 2) {
+            Some(v) => v,
+            None => 0,
+        };
+        let b3 = match vec.get(raw, offset + 3) {
+            Some(v) => v,
+            None => 0,
+        };
+        let signed_b0 = if b0 >= 128 {
+            b0 - 256
+        } else {
+            b0
+        };
+        Some((((signed_b0 * 256 + b1) * 256 + b2) * 256) + b3)
+    }
+}
+
+fn parse_i64_signed(raw: Vec[Int]) -> Option[Int] {
+    if raw.len != 8 {
+        None()
+    } else {
+        let first = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => 0,
+        };
+        let mut value = if first >= 128 {
+            first - 256
+        } else {
+            first
+        };
+        let mut i = 1;
+        while i < 8 {
+            let b = match vec.get(raw, i) {
+                Some(v) => v,
+                None => 0,
+            };
+            value = value * 256 + b;
+            i = i + 1;
+        };
+        Some(value)
+    }
+}
+
+fn parse_i64_signed_at(raw: Vec[Int], offset: Int) -> Option[Int] {
+    if offset < 0 || offset + 7 >= raw.len {
+        None()
+    } else {
+        parse_i64_signed(vec.slice(raw, offset, offset + 8))
+    }
+}
+
+fn bytes_slice(raw: Vec[Int], offset: Int, length: Int) -> Option[Bytes] {
+    if offset < 0 || length < 0 || offset + length > raw.len {
+        None()
+    } else {
+        match codec_bytes_from_int_values(vec.slice(raw, offset, offset + length)) {
+            Ok(value) => Some(value),
+            Err(_) => None(),
+        }
+    }
+}
+
+fn zero_pad_int(value: Int, width: Int) -> String {
+    let mut out = string.int_to_string(value);
+    while string.len(out) < width {
+        out = codec_concat2("0", out);
+    };
+    out
+}
+
+fn take_ascii_prefix(value: String, count: Int) -> String {
+    if count <= 0 {
+        ""
+    } else {
+        let raw = bytes_to_int_values(bytes.from_string(value));
+        if count >= raw.len {
+            value
+        } else {
+            let mut out: Vec[Int] = vec.new_vec();
+            let mut i = 0;
+            while i < count {
+                let b = match vec.get(raw, i) {
+                    Some(v) => v,
+                    None => 0,
+                };
+                out = vec.push(out, b);
+                i = i + 1;
+            };
+            bytes.to_string_lossy(codec_bytes_from_int_values(out).unwrap_or(bytes.from_string(value)))
+        }
+    }
+}
+
+fn trim_ascii_trailing_zeros(value: String) -> String {
+    let raw = bytes_to_int_values(bytes.from_string(value));
+    if raw.len == 0 {
+        value
+    } else {
+        let mut end = raw.len;
+        let mut done = false;
+        while end > 0 && !done {
+            let b = match vec.get(raw, end - 1) {
+                Some(v) => v,
+                None => 0,
+            };
+            if b == 48 {
+                end = end - 1;
+            } else {
+                done = true;
+            }
+        };
+        if end == 0 {
+            ""
+        } else {
+            let mut out: Vec[Int] = vec.new_vec();
+            let mut i = 0;
+            while i < end {
+                let b = match vec.get(raw, i) {
+                    Some(v) => v,
+                    None => 0,
+                };
+                out = vec.push(out, b);
+                i = i + 1;
+            };
+            bytes.to_string_lossy(codec_bytes_from_int_values(out).unwrap_or(bytes.from_string(value)))
+        }
+    }
+}
+
+fn floor_div_by_positive(value: Int, denom: Int) -> Int {
+    if denom <= 0 {
+        0
+    } else {
+        let q = value / denom;
+        let r = value % denom;
+        if r < 0 {
+            q - 1
+        } else {
+            q
+        }
+    }
+}
+
+fn date_parts_from_days_since_unix(days_since_unix: Int) -> Vec[Int] {
+    let z = days_since_unix + 719468;
+    let era = floor_div_by_positive(z, 146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    if month <= 2 {
+        year = year + 1;
+    } else {
+        year = year;
+    };
+    vec.append(
+        vec.append(vec.vec_of(year), vec.vec_of(month)),
+        vec.vec_of(day)
+    )
+}
+
+fn int_part_at(values: Vec[Int], index: Int, fallback: Int) -> Int {
+    match vec.get(values, index) {
+        Some(v) => v,
+        None => fallback,
+    }
+}
+
+fn int_to_float_lossy(value: Int) -> Float {
+    match string.parse_float(string.int_to_string(value)) {
+        Ok(v) => v,
+        Err(_) => 0.0,
+    }
+}
+
+fn parse_f64_binary_at(raw: Vec[Int], offset: Int) -> Option[Float] {
+    if offset < 0 || offset + 7 >= raw.len {
+        None()
+    } else {
+        let b0 = match vec.get(raw, offset) { Some(v) => v, None => 0 };
+        let b1 = match vec.get(raw, offset + 1) { Some(v) => v, None => 0 };
+        let b2 = match vec.get(raw, offset + 2) { Some(v) => v, None => 0 };
+        let b3 = match vec.get(raw, offset + 3) { Some(v) => v, None => 0 };
+        let b4 = match vec.get(raw, offset + 4) { Some(v) => v, None => 0 };
+        let b5 = match vec.get(raw, offset + 5) { Some(v) => v, None => 0 };
+        let b6 = match vec.get(raw, offset + 6) { Some(v) => v, None => 0 };
+        let b7 = match vec.get(raw, offset + 7) { Some(v) => v, None => 0 };
+
+        let sign = if (b0 & 128) != 0 { -1.0 } else { 1.0 };
+        let exp_bits = ((b0 & 127) << 4) | ((b1 & 240) >> 4);
+        let mantissa = ((b1 & 15) << 48)
+            | (b2 << 40)
+            | (b3 << 32)
+            | (b4 << 24)
+            | (b5 << 16)
+            | (b6 << 8)
+            | b7;
+        let two_pow_52 = math.pow(2.0, 52.0);
+        if exp_bits == 2047 {
+            None()
+        } else if exp_bits == 0 {
+            if mantissa == 0 {
+                Some(sign * 0.0)
+            } else {
+                let frac = int_to_float_lossy(mantissa) / two_pow_52;
+                Some(sign * frac * math.pow(2.0, -1022.0))
+            }
+        } else {
+            let frac = 1.0 + int_to_float_lossy(mantissa) / two_pow_52;
+            let exp = exp_bits - 1023;
+            Some(sign * frac * math.pow(2.0, int_to_float_lossy(exp)))
+        }
+    }
+}
+
+fn float_text(value: Float) -> String {
+    string.float_to_string(value)
+}
+
+fn point_text(x: Float, y: Float) -> String {
+    codec_concat2(
+        codec_concat2("(", codec_concat2(float_text(x), ",")),
+        codec_concat2(float_text(y), ")")
+    )
+}
+
+fn point_text_from_binary(raw: Vec[Int], offset: Int) -> Option[String] {
+    let x = parse_f64_binary_at(raw, offset);
+    let y = parse_f64_binary_at(raw, offset + 8);
+    match x {
+        Some(px) => match y {
+            Some(py) => Some(point_text(px, py)),
+            None => None(),
+        },
+        None => None(),
+    }
+}
+
+fn decode_point_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len != 16 {
+        None()
+    } else {
+        point_text_from_binary(raw, 0)
+    }
+}
+
+fn decode_line_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len != 24 {
+        None()
+    } else {
+        let a = parse_f64_binary_at(raw, 0);
+        let b = parse_f64_binary_at(raw, 8);
+        let c = parse_f64_binary_at(raw, 16);
+        match a {
+            Some(av) => match b {
+                Some(bv) => match c {
+                    Some(cv) => Some(codec_concat2(
+                        codec_concat2("{", codec_concat2(float_text(av), ",")),
+                        codec_concat2(codec_concat2(float_text(bv), ","), codec_concat2(float_text(cv), "}"))
+                    )),
+                    None => None(),
+                },
+                None => None(),
+            },
+            None => None(),
+        }
+    }
+}
+
+fn decode_lseg_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len != 32 {
+        None()
+    } else {
+        let p1 = point_text_from_binary(raw, 0);
+        let p2 = point_text_from_binary(raw, 16);
+        match p1 {
+            Some(left) => match p2 {
+                Some(right) => Some(codec_concat2(
+                    codec_concat2("[", codec_concat2(left, ",")),
+                    codec_concat2(right, "]")
+                )),
+                None => None(),
+            },
+            None => None(),
+        }
+    }
+}
+
+fn decode_box_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len != 32 {
+        None()
+    } else {
+        let high = point_text_from_binary(raw, 0);
+        let low = point_text_from_binary(raw, 16);
+        match high {
+            Some(left) => match low {
+                Some(right) => Some(codec_concat2(codec_concat2(left, ","), right)),
+                None => None(),
+            },
+            None => None(),
+        }
+    }
+}
+
+fn decode_path_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len < 5 {
+        None()
+    } else {
+        let closed = match vec.get(raw, 0) {
+            Some(v) => v != 0,
+            None => false,
+        };
+        let npts = match parse_i32_signed(raw, 1) {
+            Some(v) => v,
+            None => -1,
+        };
+        if npts <= 0 || raw.len != 5 + npts * 16 {
+            None()
+        } else {
+            let mut out = if closed { "(" } else { "[" };
+            let mut i = 0;
+            let mut failed = false;
+            while i < npts && !failed {
+                if i > 0 {
+                    out = codec_concat2(out, ",");
+                } else {
+                    out = out;
+                };
+                let point_opt = point_text_from_binary(raw, 5 + i * 16);
+                let point_text = match point_opt {
+                    Some(v) => v,
+                    None => "",
+                };
+                let has_point = match point_opt {
+                    Some(_) => true,
+                    None => false,
+                };
+                if has_point {
+                    out = codec_concat2(out, point_text);
+                } else {
+                    failed = true;
+                };
+                i = i + 1;
+            };
+            if failed {
+                None()
+            } else {
+                Some(codec_concat2(out, if closed { ")" } else { "]" }))
+            }
+        }
+    }
+}
+
+fn decode_polygon_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len < 4 {
+        None()
+    } else {
+        let npts = match parse_i32_signed(raw, 0) {
+            Some(v) => v,
+            None => -1,
+        };
+        if npts <= 0 || raw.len != 4 + npts * 16 {
+            None()
+        } else {
+            let mut out = "(";
+            let mut i = 0;
+            let mut failed = false;
+            while i < npts && !failed {
+                if i > 0 {
+                    out = codec_concat2(out, ",");
+                } else {
+                    out = out;
+                };
+                let point_opt = point_text_from_binary(raw, 4 + i * 16);
+                let point_text = match point_opt {
+                    Some(v) => v,
+                    None => "",
+                };
+                let has_point = match point_opt {
+                    Some(_) => true,
+                    None => false,
+                };
+                if has_point {
+                    out = codec_concat2(out, point_text);
+                } else {
+                    failed = true;
+                };
+                i = i + 1;
+            };
+            if failed {
+                None()
+            } else {
+                Some(codec_concat2(out, ")"))
+            }
+        }
+    }
+}
+
+fn decode_circle_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len != 24 {
+        None()
+    } else {
+        let center_opt = point_text_from_binary(raw, 0);
+        let radius_opt = parse_f64_binary_at(raw, 16);
+        match center_opt {
+            Some(center_text) => match radius_opt {
+                Some(radius) => Some(codec_concat2(
+                    codec_concat2("<", codec_concat2(center_text, ",")),
+                    codec_concat2(float_text(radius), ">")
+                )),
+                None => None(),
+            },
+            None => None(),
+        }
+    }
+}
+
+fn codec_oid_bool_array() -> Int { 1000 }
+fn codec_oid_bytea_array() -> Int { 1001 }
+fn codec_oid_int2_array() -> Int { 1005 }
+fn codec_oid_int8_array() -> Int { 1016 }
+fn codec_oid_float4_array() -> Int { 1021 }
+fn codec_oid_float8_array() -> Int { 1022 }
+fn codec_oid_inet_array() -> Int { 1041 }
+fn codec_oid_date_array() -> Int { 1182 }
+fn codec_oid_timestamptz_array() -> Int { 1185 }
+fn codec_oid_numeric_array() -> Int { 1231 }
+
+fn array_element_type_oid(type_oid: Int) -> Int {
+    if type_oid == codec_oid_bool_array() {
+        pg_oid_bool()
+    } else if type_oid == codec_oid_bytea_array() {
+        pg_oid_bytea()
+    } else if type_oid == codec_oid_int2_array() {
+        pg_oid_int2()
+    } else if type_oid == pg_oid_int4_array() {
+        pg_oid_int4()
+    } else if type_oid == codec_oid_int8_array() {
+        pg_oid_int8()
+    } else if type_oid == pg_oid_text_array() {
+        pg_oid_text()
+    } else if type_oid == codec_oid_float4_array() {
+        pg_oid_float4()
+    } else if type_oid == codec_oid_float8_array() {
+        pg_oid_float8()
+    } else if type_oid == codec_oid_inet_array() {
+        pg_oid_inet()
+    } else if type_oid == codec_oid_date_array() {
+        pg_oid_date()
+    } else if type_oid == pg_oid_timestamp_array() {
+        pg_oid_timestamp()
+    } else if type_oid == codec_oid_timestamptz_array() {
+        pg_oid_timestamptz()
+    } else if type_oid == codec_oid_numeric_array() {
+        pg_oid_numeric()
+    } else if type_oid == pg_oid_uuid_array() {
+        pg_oid_uuid()
+    } else if type_oid == pg_oid_jsonb_array() {
+        pg_oid_jsonb()
+    } else {
+        0
+    }
+}
+
+fn decode_binary_array_element_to_text(payload: Bytes, element_type_oid: Int) -> Option[String] {
+    if element_type_oid == pg_oid_bool() {
+        decode_bool_binary_to_text(payload)
+    } else if element_type_oid == pg_oid_int2() {
+        decode_int2_binary_to_text(payload)
+    } else if element_type_oid == pg_oid_int4() {
+        decode_int4_binary_to_text(payload)
+    } else if element_type_oid == pg_oid_int8() {
+        decode_int8_binary_to_text(payload)
+    } else if element_type_oid == pg_oid_text() {
+        Some(bytes.to_string_lossy(payload))
+    } else if element_type_oid == pg_oid_float4() {
+        decode_float4_binary_to_text(payload)
+    } else if element_type_oid == pg_oid_float8() {
+        decode_float8_binary_to_text(payload)
+    } else if element_type_oid == pg_oid_numeric() {
+        decode_numeric_binary_to_text(payload)
+    } else if element_type_oid == pg_oid_bytea() {
+        Some(bytes_to_hex_text_prefixed(payload))
+    } else if element_type_oid == pg_oid_date() {
+        decode_date_binary_to_text(payload)
+    } else if element_type_oid == pg_oid_timestamp() {
+        decode_timestamp_binary_to_text(payload)
+    } else if element_type_oid == pg_oid_timestamptz() {
+        decode_timestamptz_binary_to_text(payload)
+    } else if element_type_oid == pg_oid_inet() {
+        decode_inet_or_cidr_binary_to_text(payload, false)
+    } else if element_type_oid == pg_oid_uuid() {
+        decode_uuid_binary_to_text(payload)
+    } else if element_type_oid == pg_oid_jsonb() {
+        decode_jsonb_binary_to_text(payload)
+    } else {
+        None()
+    }
+}
+
+fn byte_to_ascii(value: Int) -> String {
+    bytes.to_string_lossy(codec_bytes_from_int_values(vec.vec_of(value)).unwrap_or(bytes.empty()))
+}
+
+fn quote_array_text_token(value: String) -> String {
+    let raw = bytes_to_int_values(bytes.from_string(value));
+    let mut out = "\"";
+    let mut i = 0;
+    while i < raw.len {
+        let b = match vec.get(raw, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        if b == 34 || b == 92 {
+            out = codec_concat2(out, "\\");
+        } else {
+            out = out;
+        };
+        out = codec_concat2(out, byte_to_ascii(b));
+        i = i + 1;
+    };
+    codec_concat2(out, "\"")
+}
+
+fn array_type_should_quote_tokens(type_oid: Int) -> Bool {
+    !(type_oid == codec_oid_bool_array()
+        || type_oid == codec_oid_int2_array()
+        || type_oid == pg_oid_int4_array()
+        || type_oid == codec_oid_int8_array()
+        || type_oid == codec_oid_float4_array()
+        || type_oid == codec_oid_float8_array()
+        || type_oid == codec_oid_numeric_array()
+        || type_oid == codec_oid_date_array()
+        || type_oid == codec_oid_inet_array())
+}
+
+fn array_token_text(value: Option[String], quote_tokens: Bool) -> String {
+    match value {
+        None => "NULL",
+        Some(v) => if quote_tokens {
+            quote_array_text_token(v)
+        } else {
+            v
+        },
+    }
+}
+
+fn format_array_text_1d(values: Vec[Option[String]], dim0: Int, type_oid: Int) -> Option[String] {
+    if dim0 < 0 || values.len != dim0 {
+        None()
+    } else {
+        let quote_tokens = array_type_should_quote_tokens(type_oid);
+        let mut out = "{";
+        let mut i = 0;
+        while i < dim0 {
+            if i > 0 {
+                out = codec_concat2(out, ",");
+            } else {
+                out = out;
+            };
+            let value: Option[String] = match vec.get(values, i) {
+                Some(v) => v,
+                None => None(),
+            };
+            out = codec_concat2(out, array_token_text(value, quote_tokens));
+            i = i + 1;
+        };
+        Some(codec_concat2(out, "}"))
+    }
+}
+
+fn format_array_text_2d(values: Vec[Option[String]], dim0: Int, dim1: Int, type_oid: Int) -> Option[String] {
+    if dim0 < 0 || dim1 < 0 || values.len != dim0 * dim1 {
+        None()
+    } else {
+        let quote_tokens = array_type_should_quote_tokens(type_oid);
+        let mut out = "{";
+        let mut row = 0;
+        while row < dim0 {
+            if row > 0 {
+                out = codec_concat2(out, ",");
+            } else {
+                out = out;
+            };
+            out = codec_concat2(out, "{");
+            let mut col = 0;
+            while col < dim1 {
+                if col > 0 {
+                    out = codec_concat2(out, ",");
+                } else {
+                    out = out;
+                };
+                let index = row * dim1 + col;
+                let value: Option[String] = match vec.get(values, index) {
+                    Some(v) => v,
+                    None => None(),
+                };
+                out = codec_concat2(out, array_token_text(value, quote_tokens));
+                col = col + 1;
+            };
+            out = codec_concat2(out, "}");
+            row = row + 1;
+        };
+        Some(codec_concat2(out, "}"))
+    }
+}
+
+struct BinaryArrayDecodeState {
+    pub values: Vec[Option[String]],
+    pub next_offset: Int,
+}
+
+fn decode_binary_array_values(raw: Vec[Int], offset: Int, nitems: Int, element_type_oid: Int) -> Option[BinaryArrayDecodeState] {
+    if nitems < 0 {
+        None()
+    } else {
+        let mut values: Vec[Option[String]] = vec.new_vec();
+        let mut cursor = offset;
+        let mut i = 0;
+        let mut failed = false;
+        while i < nitems && !failed {
+            let len_opt = parse_i32_signed(raw, cursor);
+            let has_len = match len_opt {
+                Some(_) => true,
+                None => false,
+            };
+            if !has_len {
+                failed = true;
+            } else {
+                let len = match len_opt {
+                    Some(v) => v,
+                    None => 0,
+                };
+                cursor = cursor + 4;
+                if len == -1 {
+                    let null_text: Option[String] = None();
+                    values = vec.push(values, null_text);
+                    cursor = cursor;
+                } else if len < 0 {
+                    failed = true;
+                } else {
+                    let payload_opt = bytes_slice(raw, cursor, len);
+                    let has_payload = match payload_opt {
+                        Some(_) => true,
+                        None => false,
+                    };
+                    if !has_payload {
+                        failed = true;
+                    } else {
+                        let payload = match payload_opt {
+                            Some(v) => v,
+                            None => bytes.empty(),
+                        };
+                        let text_opt = decode_binary_array_element_to_text(payload, element_type_oid);
+                        let text = match text_opt {
+                            Some(v) => v,
+                            None => "",
+                        };
+                        let has_text = match text_opt {
+                            Some(_) => true,
+                            None => false,
+                        };
+                        if has_text {
+                            let text_value: Option[String] = Some(text);
+                            values = vec.push(values, text_value);
+                            cursor = cursor + len;
+                        } else {
+                            failed = true;
+                        };
+                    };
+                };
+            };
+            i = i + 1;
+        };
+        if failed {
+            None()
+        } else {
+            Some(BinaryArrayDecodeState {
+                values: values,
+                next_offset: cursor,
+            })
+        }
+    }
+}
+
+fn decode_array_binary_to_text(data: Bytes, type_oid: Int) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len < 12 {
+        None()
+    } else {
+        let ndim = match parse_i32_signed(raw, 0) {
+            Some(v) => v,
+            None => -1,
+        };
+        let flags = match parse_i32_signed(raw, 4) {
+            Some(v) => v,
+            None => -1,
+        };
+        let elem_oid = match parse_i32_signed(raw, 8) {
+            Some(v) => v,
+            None => -1,
+        };
+        let expected_elem_oid = array_element_type_oid(type_oid);
+        if ndim < 0 || flags < 0 || flags > 1 || expected_elem_oid == 0 || elem_oid != expected_elem_oid {
+            None()
+        } else {
+            let mut dims: Vec[Int] = vec.new_vec();
+            let mut cursor = 12;
+            let mut d = 0;
+            let mut failed = false;
+            while d < ndim && !failed {
+                let dim_value = match parse_i32_signed(raw, cursor) {
+                    Some(v) => v,
+                    None => -1,
+                };
+                let lb_value = match parse_i32_signed(raw, cursor + 4) {
+                    Some(v) => v,
+                    None => 0,
+                };
+                if dim_value < 0 || lb_value != 1 {
+                    failed = true;
+                } else {
+                    dims = vec.push(dims, dim_value);
+                    cursor = cursor + 8;
+                };
+                d = d + 1;
+            };
+            if failed {
+                None()
+            } else if ndim == 0 {
+                if cursor == raw.len {
+                    Some("{}")
+                } else {
+                    None()
+                }
+            } else {
+                let mut nitems = 1;
+                let mut i = 0;
+                while i < dims.len && !failed {
+                    let dim = match vec.get(dims, i) {
+                        Some(v) => v,
+                        None => 0,
+                    };
+                    if dim < 0 {
+                        failed = true;
+                    } else {
+                        nitems = nitems * dim;
+                    };
+                    i = i + 1;
+                };
+                if failed {
+                    None()
+                } else {
+                    let decoded = decode_binary_array_values(raw, cursor, nitems, elem_oid);
+                    let values_state = match decoded {
+                        Some(v) => v,
+                        None => BinaryArrayDecodeState {
+                            values: vec.new_vec(),
+                            next_offset: -1,
+                        },
+                    };
+                    let has_values = match decoded {
+                        Some(_) => true,
+                        None => false,
+                    };
+                    if !has_values || values_state.next_offset != raw.len {
+                        None()
+                    } else if dims.len == 1 {
+                        let dim0 = match vec.get(dims, 0) {
+                            Some(v) => v,
+                            None => 0,
+                        };
+                        format_array_text_1d(values_state.values, dim0, type_oid)
+                    } else if dims.len == 2 {
+                        let dim0 = match vec.get(dims, 0) {
+                            Some(v) => v,
+                            None => 0,
+                        };
+                        let dim1 = match vec.get(dims, 1) {
+                            Some(v) => v,
+                            None => 0,
+                        };
+                        format_array_text_2d(values_state.values, dim0, dim1, type_oid)
+                    } else {
+                        None()
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn decode_bool_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len != 1 {
+        None()
+    } else {
+        let value = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => -1,
+        };
+        if value == 1 {
+            Some("true")
+        } else if value == 0 {
+            Some("false")
+        } else {
+            None()
+        }
+    }
+}
+
+fn decode_int2_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len != 2 {
+        None()
+    } else {
+        match parse_i16_signed(raw, 0) {
+            Some(value) => Some(string.int_to_string(value)),
+            None => None(),
+        }
+    }
+}
+
+fn decode_int4_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    match parse_i32_signed(raw, 0) {
+        Some(value) => Some(string.int_to_string(value)),
+        None => None(),
+    }
+}
+
+fn decode_int8_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    match parse_i64_signed(raw) {
+        Some(value) => Some(string.int_to_string(value)),
+        None => None(),
+    }
+}
+
+fn decode_float4_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len != 4 {
+        None()
+    } else {
+        let b0 = match vec.get(raw, 0) { Some(v) => v, None => 0 };
+        let b1 = match vec.get(raw, 1) { Some(v) => v, None => 0 };
+        let b2 = match vec.get(raw, 2) { Some(v) => v, None => 0 };
+        let b3 = match vec.get(raw, 3) { Some(v) => v, None => 0 };
+
+        let sign = if (b0 & 128) != 0 { -1.0 } else { 1.0 };
+        let exp_bits = ((b0 & 127) << 1) | ((b1 & 128) >> 7);
+        let mantissa = ((b1 & 127) << 16) | (b2 << 8) | b3;
+        let two_pow_23 = math.pow(2.0, 23.0);
+
+        if exp_bits == 255 {
+            None()
+        } else if exp_bits == 0 {
+            if mantissa == 0 {
+                Some(float_text(sign * 0.0))
+            } else {
+                let frac = int_to_float_lossy(mantissa) / two_pow_23;
+                Some(float_text(sign * frac * math.pow(2.0, -126.0)))
+            }
+        } else {
+            let frac = 1.0 + int_to_float_lossy(mantissa) / two_pow_23;
+            let exp = exp_bits - 127;
+            Some(float_text(sign * frac * math.pow(2.0, int_to_float_lossy(exp))))
+        }
+    }
+}
+
+fn decode_float8_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len != 8 {
+        None()
+    } else {
+        match parse_f64_binary_at(raw, 0) {
+            Some(value) => Some(float_text(value)),
+            None => None(),
+        }
+    }
+}
+
+fn time_text_from_micros(raw_micros: Int) -> String {
+    let micros_per_second = 1000000;
+    let second_micros = micros_per_second;
+    let minute_micros = 60 * second_micros;
+    let hour_micros = 60 * minute_micros;
+    let day_micros = 24 * hour_micros;
+
+    let mut micros_of_day = raw_micros;
+    if day_micros > 0 {
+        micros_of_day = raw_micros % day_micros;
+    } else {
+        micros_of_day = raw_micros;
+    };
+    if micros_of_day < 0 {
+        micros_of_day = micros_of_day + day_micros;
+    } else {
+        micros_of_day = micros_of_day;
+    };
+
+    let hour = micros_of_day / hour_micros;
+    let rem_hour = micros_of_day % hour_micros;
+    let minute = rem_hour / minute_micros;
+    let rem_minute = rem_hour % minute_micros;
+    let second = rem_minute / second_micros;
+    let micros = rem_minute % second_micros;
+
+    let time_base = codec_concat2(
+        codec_concat2(
+            codec_concat2(zero_pad_int(hour, 2), ":"),
+            codec_concat2(zero_pad_int(minute, 2), ":")
+        ),
+        zero_pad_int(second, 2)
+    );
+    if micros == 0 {
+        time_base
+    } else {
+        let frac_raw = zero_pad_int(micros, 6);
+        let frac = trim_ascii_trailing_zeros(frac_raw);
+        codec_concat2(time_base, codec_concat2(".", frac))
+    }
+}
+
+fn decode_date_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    let parsed = parse_i32_signed(raw, 0);
+    match parsed {
+        Some(days_since_pg_epoch) => Some(date_text_from_days_since_pg_epoch(days_since_pg_epoch)),
+        None => None(),
+    }
+}
+
+fn date_text_from_days_since_pg_epoch(days_since_pg_epoch: Int) -> String {
+    let days_since_unix = days_since_pg_epoch + 10957;
+    let parts = date_parts_from_days_since_unix(days_since_unix);
+    let year = int_part_at(parts, 0, 1970);
+    let month = int_part_at(parts, 1, 1);
+    let day = int_part_at(parts, 2, 1);
+    codec_concat2(
+        codec_concat2(
+            codec_concat2(string.int_to_string(year), "-"),
+            codec_concat2(zero_pad_int(month, 2), "-")
+        ),
+        zero_pad_int(day, 2)
+    )
+}
+
+fn decode_time_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    match parse_i64_signed(raw) {
+        Some(micros) => Some(time_text_from_micros(micros)),
+        None => None(),
+    }
+}
+
+fn format_tz_offset(offset_seconds_east: Int) -> String {
+    let sign = if offset_seconds_east >= 0 { "+" } else { "-" };
+    let abs_seconds = if offset_seconds_east >= 0 {
+        offset_seconds_east
+    } else {
+        0 - offset_seconds_east
+    };
+    let hours = abs_seconds / 3600;
+    let minutes = (abs_seconds % 3600) / 60;
+    codec_concat2(
+        sign,
+        codec_concat2(
+            zero_pad_int(hours, 2),
+            codec_concat2(":", zero_pad_int(minutes, 2))
+        )
+    )
+}
+
+fn decode_timetz_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len != 12 {
+        None()
+    } else {
+        let micros_raw = parse_i64_signed(vec.slice(raw, 0, 8));
+        let west_seconds_raw = parse_i32_signed(raw, 8);
+        let parsed = match micros_raw {
+            Some(_) => match west_seconds_raw {
+                Some(_) => true,
+                None => false,
+            },
+            None => false,
+        };
+        if !parsed {
+            None()
+        } else {
+            let micros = match micros_raw {
+                Some(v) => v,
+                None => 0,
+            };
+            let west_seconds = match west_seconds_raw {
+                Some(v) => v,
+                None => 0,
+            };
+            let offset_east = 0 - west_seconds;
+            Some(codec_concat2(
+                time_text_from_micros(micros),
+                format_tz_offset(offset_east)
+            ))
+        }
+    }
+}
+
+fn decode_jsonb_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len == 0 {
+        None()
+    } else {
+        let version = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => 0,
+        };
+        if version != 1 {
+            None()
+        } else {
+            let text_raw = vec.slice(raw, 1, raw.len);
+            match codec_bytes_from_int_values(text_raw) {
+                Ok(value) => Some(bytes.to_string_lossy(value)),
+                Err(_) => None(),
+            }
+        }
+    }
+}
+
+fn decode_macaddr_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len != 6 {
+        None()
+    } else {
+        let mut out = "";
+        let mut i = 0;
+        while i < raw.len {
+            if i > 0 {
+                out = codec_concat2(out, ":");
+            } else {
+                out = out;
+            };
+            let value = match vec.get(raw, i) {
+                Some(v) => v,
+                None => 0,
+            };
+            out = codec_concat2(out, hex_pair(value));
+            i = i + 1;
+        };
+        Some(out)
+    }
+}
+
+fn decode_inet_or_cidr_binary_to_text(data: Bytes, force_cidr: Bool) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len < 4 {
+        None()
+    } else {
+        let family = match vec.get(raw, 0) {
+            Some(v) => v,
+            None => 0,
+        };
+        let bits = match vec.get(raw, 1) {
+            Some(v) => v,
+            None => 0,
+        };
+        let is_cidr = match vec.get(raw, 2) {
+            Some(v) => v != 0,
+            None => false,
+        };
+        let addr_len = match vec.get(raw, 3) {
+            Some(v) => v,
+            None => 0,
+        };
+        if family != 2 || addr_len != 4 || raw.len != 8 {
+            None()
+        } else {
+            let b0 = match vec.get(raw, 4) { Some(v) => v, None => 0 };
+            let b1 = match vec.get(raw, 5) { Some(v) => v, None => 0 };
+            let b2 = match vec.get(raw, 6) { Some(v) => v, None => 0 };
+            let b3 = match vec.get(raw, 7) { Some(v) => v, None => 0 };
+            let base = codec_concat2(
+                codec_concat2(
+                    codec_concat2(string.int_to_string(b0), "."),
+                    codec_concat2(string.int_to_string(b1), ".")
+                ),
+                codec_concat2(
+                    codec_concat2(string.int_to_string(b2), "."),
+                    string.int_to_string(b3)
+                )
+            );
+            let include_mask = force_cidr || is_cidr || bits != 32;
+            if include_mask {
+                Some(codec_concat2(base, codec_concat2("/", string.int_to_string(bits))))
+            } else {
+                Some(base)
+            }
+        }
+    }
+}
+
+fn range_flags_empty(flags: Int) -> Bool {
+    flags % 2 == 1
+}
+
+fn range_flags_lower_inclusive(flags: Int) -> Bool {
+    (flags / 2) % 2 == 1
+}
+
+fn range_flags_upper_inclusive(flags: Int) -> Bool {
+    (flags / 4) % 2 == 1
+}
+
+fn range_flags_lower_infinite(flags: Int) -> Bool {
+    (flags / 8) % 2 == 1
+}
+
+fn range_flags_upper_infinite(flags: Int) -> Bool {
+    (flags / 16) % 2 == 1
+}
+
+fn range_subtype_oid(type_oid: Int) -> Int {
+    if type_oid == pg_oid_int4_range() || type_oid == pg_oid_int4_multirange() {
+        pg_oid_int4()
+    } else if type_oid == pg_oid_int8_range() || type_oid == pg_oid_int8_multirange() {
+        20
+    } else if type_oid == pg_oid_num_range() || type_oid == pg_oid_num_multirange() {
+        pg_oid_numeric()
+    } else if type_oid == pg_oid_ts_range() || type_oid == pg_oid_ts_multirange() {
+        pg_oid_timestamp()
+    } else if type_oid == pg_oid_tstz_range() || type_oid == pg_oid_tstz_multirange() {
+        pg_oid_timestamptz()
+    } else if type_oid == pg_oid_date_range() || type_oid == pg_oid_date_multirange() {
+        pg_oid_date()
+    } else {
+        0
+    }
+}
+
+fn decode_range_subtype_binary_text(subtype_oid: Int, data: Bytes) -> Option[String] {
+    if subtype_oid == pg_oid_int4() {
+        decode_int4_binary_to_text(data)
+    } else if subtype_oid == 20 {
+        match parse_i64_signed(bytes_to_int_values(data)) {
+            Some(v) => Some(string.int_to_string(v)),
+            None => None(),
+        }
+    } else if subtype_oid == pg_oid_numeric() {
+        decode_numeric_binary_to_text(data)
+    } else if subtype_oid == pg_oid_timestamp() {
+        decode_timestamp_binary_to_text(data)
+    } else if subtype_oid == pg_oid_timestamptz() {
+        decode_timestamptz_binary_to_text(data)
+    } else if subtype_oid == pg_oid_date() {
+        decode_date_binary_to_text(data)
+    } else {
+        None()
+    }
+}
+
+struct BinaryRangeDecodeState {
+    pub text: String,
+    pub next_offset: Int,
+}
+
+fn decode_range_binary_bound(raw: Vec[Int], offset: Int, subtype_oid: Int, infinite: Bool) -> Option[BinaryRangeDecodeState] {
+    if infinite {
+        Some(BinaryRangeDecodeState {
+            text: "",
+            next_offset: offset,
+        })
+    } else {
+        let len_opt = parse_i32_signed(raw, offset);
+        match len_opt {
+            Some(len) => decode_range_binary_bound_with_len(raw, offset, subtype_oid, len),
+            None => None(),
+        }
+    }
+}
+
+fn decode_range_binary_bound_with_len(raw: Vec[Int], offset: Int, subtype_oid: Int, len: Int) -> Option[BinaryRangeDecodeState] {
+    if len < 0 {
+        None()
+    } else {
+        let payload_offset = offset + 4;
+        let payload_opt = bytes_slice(raw, payload_offset, len);
+        match payload_opt {
+            Some(payload) => decode_range_binary_bound_payload(subtype_oid, payload, payload_offset + len),
+            None => None(),
+        }
+    }
+}
+
+fn decode_range_binary_bound_payload(subtype_oid: Int, payload: Bytes, next_offset: Int) -> Option[BinaryRangeDecodeState] {
+    let decoded = decode_range_subtype_binary_text(subtype_oid, payload);
+    match decoded {
+        Some(text) => Some(BinaryRangeDecodeState {
+            text: text,
+            next_offset: next_offset,
+        }),
+        None => None(),
+    }
+}
+
+fn build_range_binary_text(lower_text: String, upper_text: String, lower_inc: Bool, upper_inc: Bool, next_offset: Int) -> Option[BinaryRangeDecodeState] {
+    let open = if lower_inc { "[" } else { "(" };
+    let close = if upper_inc { "]" } else { ")" };
+    let text = codec_concat2(
+        codec_concat2(open, codec_concat2(lower_text, ",")),
+        codec_concat2(upper_text, close)
+    );
+    Some(BinaryRangeDecodeState {
+        text: text,
+        next_offset: next_offset,
+    })
+}
+
+fn decode_range_binary_with_lower(raw: Vec[Int], subtype: Int, lower_state: BinaryRangeDecodeState, upper_inf: Bool, lower_inc: Bool, upper_inc: Bool) -> Option[BinaryRangeDecodeState] {
+    let upper_decoded = decode_range_binary_bound(raw, lower_state.next_offset, subtype, upper_inf);
+    match upper_decoded {
+        Some(upper_state) => build_range_binary_text(lower_state.text, upper_state.text, lower_inc, upper_inc, upper_state.next_offset),
+        None => None(),
+    }
+}
+
+fn decode_range_binary_with_offset(raw: Vec[Int], offset: Int, type_oid: Int) -> Option[BinaryRangeDecodeState] {
+    if offset < 0 || offset >= raw.len {
+        None()
+    } else {
+        let flags = match vec.get(raw, offset) {
+            Some(v) => v,
+            None => 0,
+        };
+        if range_flags_empty(flags) {
+            Some(BinaryRangeDecodeState {
+                text: "empty",
+                next_offset: offset + 1,
+            })
+        } else {
+            let subtype = range_subtype_oid(type_oid);
+            if subtype == 0 {
+                None()
+            } else {
+                let lower_inf = range_flags_lower_infinite(flags);
+                let upper_inf = range_flags_upper_infinite(flags);
+                let lower_inc = range_flags_lower_inclusive(flags);
+                let upper_inc = range_flags_upper_inclusive(flags);
+                let lower_decoded = decode_range_binary_bound(raw, offset + 1, subtype, lower_inf);
+                match lower_decoded {
+                    Some(lower_state) => decode_range_binary_with_lower(raw, subtype, lower_state, upper_inf, lower_inc, upper_inc),
+                    None => None(),
+                }
+            }
+        }
+    }
+}
+
+fn decode_range_binary_final_text(state: BinaryRangeDecodeState, total_len: Int) -> Option[String] {
+    if state.next_offset == total_len {
+        Some(state.text)
+    } else {
+        None()
+    }
+}
+
+fn decode_range_binary_to_text(data: Bytes, type_oid: Int) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    match decode_range_binary_with_offset(raw, 0, type_oid) {
+        Some(v) => decode_range_binary_final_text(v, raw.len),
+        None => None(),
+    }
+}
+
+fn decode_multirange_item_payload(payload: Bytes, type_oid: Int, next_offset: Int) -> Option[BinaryRangeDecodeState] {
+    let decoded = decode_range_binary_to_text(payload, type_oid);
+    match decoded {
+        Some(text) => Some(BinaryRangeDecodeState {
+            text: text,
+            next_offset: next_offset,
+        }),
+        None => None(),
+    }
+}
+
+fn decode_multirange_item_with_len(raw: Vec[Int], cursor: Int, type_oid: Int, len: Int) -> Option[BinaryRangeDecodeState] {
+    if len < 0 {
+        None()
+    } else {
+        let payload_offset = cursor + 4;
+        let range_bytes = bytes_slice(raw, payload_offset, len);
+        match range_bytes {
+            Some(payload) => decode_multirange_item_payload(payload, type_oid, payload_offset + len),
+            None => None(),
+        }
+    }
+}
+
+fn decode_multirange_item(raw: Vec[Int], cursor: Int, type_oid: Int) -> Option[BinaryRangeDecodeState] {
+    let len_opt = parse_i32_signed(raw, cursor);
+    match len_opt {
+        Some(len) => decode_multirange_item_with_len(raw, cursor, type_oid, len),
+        None => None(),
+    }
+}
+
+fn decode_multirange_binary_count(raw: Vec[Int], count: Int, type_oid: Int) -> Option[String] {
+    if count < 0 {
+        None()
+    } else {
+        let mut cursor = 4;
+        let mut i = 0;
+        let mut out = "{";
+        let mut failed = false;
+        while i < count && !failed {
+            let decoded_opt = decode_multirange_item(raw, cursor, type_oid);
+            let has_decoded = match decoded_opt {
+                Some(_) => true,
+                None => false,
+            };
+            if !has_decoded {
+                failed = true;
+            } else {
+                let decoded = match decoded_opt {
+                    Some(v) => v,
+                    None => BinaryRangeDecodeState {
+                        text: "",
+                        next_offset: cursor,
+                    },
+                };
+                if i > 0 {
+                    out = codec_concat2(out, ",");
+                } else {
+                    out = out;
+                };
+                out = codec_concat2(out, decoded.text);
+                cursor = decoded.next_offset;
+            };
+            i = i + 1;
+        };
+        if failed || cursor != raw.len {
+            None()
+        } else {
+            Some(codec_concat2(out, "}"))
+        }
+    }
+}
+
+fn decode_multirange_binary_to_text(data: Bytes, type_oid: Int) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    let count_opt = parse_i32_signed(raw, 0);
+    match count_opt {
+        Some(count) => decode_multirange_binary_count(raw, count, type_oid),
+        None => None(),
+    }
+}
+
+fn decode_uuid_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len != 16 {
+        None()
+    } else {
+        let mut out = "";
+        let mut i = 0;
+        while i < raw.len {
+            if i == 4 || i == 6 || i == 8 || i == 10 {
+                out = codec_concat2(out, "-");
+            } else {
+                out = out;
+            };
+            let b = match vec.get(raw, i) {
+                Some(v) => v,
+                None => 0,
+            };
+            out = codec_concat2(out, hex_pair(b));
+            i = i + 1;
+        };
+        Some(out)
+    }
+}
+
+fn numeric_group_value(digits: Vec[Int], ndigits: Int, index: Int) -> Int {
+    if index < 0 || index >= ndigits {
+        0
+    } else {
+        match vec.get(digits, index) {
+            Some(v) => v,
+            None => 0,
+        }
+    }
+}
+
+fn numeric_text_is_zero(value: String) -> Bool {
+    let raw = bytes_to_int_values(bytes.from_string(value));
+    let mut i = 0;
+    let mut all_zero = true;
+    while i < raw.len && all_zero {
+        let b = match vec.get(raw, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        if b == 45 || b == 46 || b == 48 {
+            all_zero = all_zero;
+        } else {
+            all_zero = false;
+        };
+        i = i + 1;
+    };
+    all_zero
+}
+
+fn decode_numeric_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    if raw.len < 8 {
+        None()
+    } else {
+        let ndigits_raw = parse_i16_signed(raw, 0);
+        let weight_raw = parse_i16_signed(raw, 2);
+        let sign_raw = parse_u16(raw, 4);
+        let dscale_raw = parse_i16_signed(raw, 6);
+        let parsed_ok = match ndigits_raw {
+            Some(_) => match weight_raw {
+                Some(_) => match sign_raw {
+                    Some(_) => match dscale_raw {
+                        Some(_) => true,
+                        None => false,
+                    },
+                    None => false,
+                },
+                None => false,
+            },
+            None => false,
+        };
+        if !parsed_ok {
+            None()
+        } else {
+            let ndigits = match ndigits_raw {
+                Some(v) => v,
+                None => -1,
+            };
+            let weight = match weight_raw {
+                Some(v) => v,
+                None => 0,
+            };
+            let sign = match sign_raw {
+                Some(v) => v,
+                None => -1,
+            };
+            let dscale = match dscale_raw {
+                Some(v) => v,
+                None => -1,
+            };
+            if ndigits < 0 || dscale < 0 {
+                None()
+            } else if weight > ndigits + 1024 || dscale > 8192 {
+                None()
+            } else {
+                let expected_len = 8 + ndigits * 2;
+                if raw.len != expected_len {
+                    None()
+                } else if sign == 49152 {
+                    Some("NaN")
+                } else if sign == 53248 {
+                    Some("Infinity")
+                } else if sign == 61440 {
+                    Some("-Infinity")
+                } else if sign != 0 && sign != 16384 {
+                    None()
+                } else {
+                    let mut digits: Vec[Int] = vec.new_vec();
+                    let mut failed = false;
+                    let mut i = 0;
+                    while i < ndigits && !failed {
+                        let offset = 8 + i * 2;
+                        let group = parse_i16_signed(raw, offset);
+                        let ok = match group {
+                            Some(v) => v >= 0 && v <= 9999,
+                            None => false,
+                        };
+                        if ok {
+                            digits = vec.push(digits, match group { Some(v) => v, None => 0 });
+                        } else {
+                            failed = true;
+                        };
+                        i = i + 1;
+                    };
+
+                    if failed {
+                        None()
+                    } else {
+                        let mut int_part = if weight < 0 { "0" } else { "" };
+                        let mut p = weight;
+                        while p >= 0 {
+                            let index = weight - p;
+                            let group = numeric_group_value(digits, ndigits, index);
+                            if p == weight {
+                                int_part = codec_concat2(int_part, string.int_to_string(group));
+                            } else {
+                                int_part = codec_concat2(int_part, zero_pad_int(group, 4));
+                            };
+                            p = p - 1;
+                        };
+                        let integer = if string.len(int_part) == 0 { "0" } else { int_part };
+
+                        if dscale == 0 {
+                            let signed = if sign == 16384 && !numeric_text_is_zero(integer) {
+                                codec_concat2("-", integer)
+                            } else {
+                                integer
+                            };
+                            Some(signed)
+                        } else {
+                            let groups_needed = (dscale + 3) / 4;
+                            let mut frac_full = "";
+                            let mut k = 0;
+                            while k < groups_needed {
+                                let index = weight + 1 + k;
+                                let group = numeric_group_value(digits, ndigits, index);
+                                frac_full = codec_concat2(frac_full, zero_pad_int(group, 4));
+                                k = k + 1;
+                            };
+                            let frac = take_ascii_prefix(frac_full, dscale);
+                            let unsigned = codec_concat2(
+                                codec_concat2(integer, "."),
+                                frac
+                            );
+                            let signed = if sign == 16384 && !numeric_text_is_zero(unsigned) {
+                                codec_concat2("-", unsigned)
+                            } else {
+                                unsigned
+                            };
+                            Some(signed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn timestamp_text_from_micros(total_micros: Int) -> String {
+    let day_seconds = 86400;
+    let micros_per_second = 1000000;
+    let day_micros = day_seconds * micros_per_second;
+    let days_since_pg_epoch = floor_div_by_positive(total_micros, day_micros);
+    let mut micros_of_day = total_micros - days_since_pg_epoch * day_micros;
+    if micros_of_day < 0 {
+        micros_of_day = micros_of_day + day_micros;
+    } else {
+        micros_of_day = micros_of_day;
+    };
+
+    let days_since_unix = days_since_pg_epoch + 10957;
+    let parts = date_parts_from_days_since_unix(days_since_unix);
+    let year = int_part_at(parts, 0, 1970);
+    let month = int_part_at(parts, 1, 1);
+    let day = int_part_at(parts, 2, 1);
+
+    let hour_micros = 3600 * micros_per_second;
+    let minute_micros = 60 * micros_per_second;
+    let hour = micros_of_day / hour_micros;
+    let rem_hour = micros_of_day % hour_micros;
+    let minute = rem_hour / minute_micros;
+    let rem_minute = rem_hour % minute_micros;
+    let second = rem_minute / micros_per_second;
+    let micros = rem_minute % micros_per_second;
+
+    let date_text = codec_concat2(
+        codec_concat2(
+            codec_concat2(string.int_to_string(year), "-"),
+            codec_concat2(zero_pad_int(month, 2), "-")
+        ),
+        zero_pad_int(day, 2)
+    );
+    let time_base = codec_concat2(
+        codec_concat2(
+            codec_concat2(zero_pad_int(hour, 2), ":"),
+            codec_concat2(zero_pad_int(minute, 2), ":")
+        ),
+        zero_pad_int(second, 2)
+    );
+    if micros == 0 {
+        codec_concat2(codec_concat2(date_text, " "), time_base)
+    } else {
+        let frac_raw = zero_pad_int(micros, 6);
+        let frac = trim_ascii_trailing_zeros(frac_raw);
+        codec_concat2(
+            codec_concat2(codec_concat2(date_text, " "), time_base),
+            codec_concat2(".", frac)
+        )
+    }
+}
+
+fn decode_timestamp_binary_to_text(data: Bytes) -> Option[String] {
+    let raw = bytes_to_int_values(data);
+    let micros_raw = parse_i64_signed(raw);
+    match micros_raw {
+        Some(v) => Some(timestamp_text_from_micros(v)),
+        None => None(),
+    }
+}
+
+fn decode_timestamptz_binary_to_text(data: Bytes) -> Option[String] {
+    match decode_timestamp_binary_to_text(data) {
+        Some(base) => Some(codec_concat2(base, "+00")),
+        None => None(),
+    }
+}
+
+fn decode_regtype_oid_text_with_fallback(type_oid: Int, fallback: String) -> String {
+    let type_name = pg_type_name_for_oid(type_oid);
+    if string.len(type_name) > 0 {
+        type_name
+    } else {
+        fallback
+    }
+}
+
+fn decode_regtype_oid_text(oid_text: String) -> String {
+    match string.parse_int(oid_text) {
+        Ok(type_oid) => decode_regtype_oid_text_with_fallback(type_oid, oid_text),
+        Err(_) => oid_text,
+    }
+}
+
+fn decode_regtype_binary_to_text(data: Bytes) -> Option[String] {
+    match decode_int4_binary_to_text(data) {
+        Some(oid_text) => Some(decode_regtype_oid_text(oid_text)),
+        None => None(),
+    }
+}
+
+fn decode_binary_cell_to_text(data: Bytes, type_oid: Int) -> Option[String] {
+    if type_oid == pg_oid_bool() {
+        decode_bool_binary_to_text(data)
+    } else if type_oid == pg_oid_int4() {
+        decode_int4_binary_to_text(data)
+    } else if type_oid == 2206 {
+        decode_regtype_binary_to_text(data)
+    } else if type_oid == codec_oid_bool_array()
+        || type_oid == codec_oid_int2_array()
+        || type_oid == pg_oid_int4_array()
+        || type_oid == codec_oid_int8_array()
+        || type_oid == codec_oid_float4_array()
+        || type_oid == codec_oid_float8_array()
+        || type_oid == codec_oid_numeric_array()
+        || type_oid == codec_oid_bytea_array()
+        || type_oid == codec_oid_date_array()
+        || type_oid == pg_oid_timestamp_array()
+        || type_oid == codec_oid_timestamptz_array()
+        || type_oid == codec_oid_inet_array()
+        || type_oid == pg_oid_text_array()
+        || type_oid == pg_oid_uuid_array()
+        || type_oid == pg_oid_jsonb_array() {
+        decode_array_binary_to_text(data, type_oid)
+    } else if type_oid == pg_oid_date() {
+        decode_date_binary_to_text(data)
+    } else if type_oid == pg_oid_time() {
+        decode_time_binary_to_text(data)
+    } else if type_oid == pg_oid_timetz() {
+        decode_timetz_binary_to_text(data)
+    } else if type_oid == pg_oid_inet() {
+        decode_inet_or_cidr_binary_to_text(data, false)
+    } else if type_oid == pg_oid_cidr() {
+        decode_inet_or_cidr_binary_to_text(data, true)
+    } else if type_oid == pg_oid_macaddr() {
+        decode_macaddr_binary_to_text(data)
+    } else if type_oid == pg_oid_json() {
+        Some(bytes.to_string_lossy(data))
+    } else if type_oid == pg_oid_jsonb() {
+        decode_jsonb_binary_to_text(data)
+    } else if type_oid == pg_oid_bytea() {
+        Some(bytes_to_hex_text_prefixed(data))
+    } else if type_oid == pg_oid_numeric() {
+        decode_numeric_binary_to_text(data)
+    } else if type_oid == pg_oid_timestamp() {
+        decode_timestamp_binary_to_text(data)
+    } else if type_oid == pg_oid_timestamptz() {
+        decode_timestamptz_binary_to_text(data)
+    } else if type_oid == pg_oid_uuid() {
+        decode_uuid_binary_to_text(data)
+    } else if type_oid == pg_oid_point() {
+        decode_point_binary_to_text(data)
+    } else if type_oid == pg_oid_line() {
+        decode_line_binary_to_text(data)
+    } else if type_oid == pg_oid_lseg() {
+        decode_lseg_binary_to_text(data)
+    } else if type_oid == pg_oid_box() {
+        decode_box_binary_to_text(data)
+    } else if type_oid == pg_oid_path() {
+        decode_path_binary_to_text(data)
+    } else if type_oid == pg_oid_polygon() {
+        decode_polygon_binary_to_text(data)
+    } else if type_oid == pg_oid_circle() {
+        decode_circle_binary_to_text(data)
+    } else if type_oid == pg_oid_int4_range()
+        || type_oid == pg_oid_int8_range()
+        || type_oid == pg_oid_num_range()
+        || type_oid == pg_oid_ts_range()
+        || type_oid == pg_oid_tstz_range()
+        || type_oid == pg_oid_date_range() {
+        decode_range_binary_to_text(data, type_oid)
+    } else if type_oid == pg_oid_int4_multirange()
+        || type_oid == pg_oid_int8_multirange()
+        || type_oid == pg_oid_num_multirange()
+        || type_oid == pg_oid_ts_multirange()
+        || type_oid == pg_oid_tstz_multirange()
+        || type_oid == pg_oid_date_multirange() {
+        decode_multirange_binary_to_text(data, type_oid)
+    } else {
+        None()
+    }
+}
+
+fn decode_data_row_cell(data: Bytes, column: PgColumn) -> String {
+    if pg_is_binary_format(column.format_code) {
+        match decode_binary_cell_to_text(data, column.type_oid) {
+            Some(value) => value,
+            None => bytes_to_hex_text_prefixed(data),
+        }
+    } else {
+        bytes.to_string_lossy(data)
+    }
+}
+
+pub fn parse_data_row(payload: Bytes) -> Result[PgRow, PgError] {
+    let empty_columns: Vec[PgColumn] = vec.new_vec();
+    parse_data_row_with_columns(payload, empty_columns)
+}
+
+pub fn parse_data_row_with_columns(payload: Bytes, columns: Vec[PgColumn]) -> Result[PgRow, PgError] {
+    let buf = buffer_from_bytes(payload);
+    match map_read_i16(buf_read_i16_be(buf)) {
+        Ok(count) => parse_data_row_values_with_columns(buf, count, columns),
+        Err(err) => Err(err),
+    }
+}
+
+fn parse_data_row_values_with_columns(buf: ByteBuffer, count: Int, columns: Vec[PgColumn]) -> Result[PgRow, PgError] {
+    let mut values: Vec[Option[String]] = vec.new_vec();
+    let mut i = 0;
+    let mut failed = false;
+    let mut failure = protocol_error("data row parse failed");
+
+    while i < count && !failed {
+        let len_raw = map_read_i32(buf_read_i32_be(buf));
+        if is_error(len_raw) {
+            failed = true;
+            failure = error_of(len_raw, failure);
+        } else {
+            let len = match len_raw { Ok(v) => v, Err(_) => 0 };
+            if len == -1 {
+                values = vec.push(values, None());
+            } else {
+                let data_raw = buf_read_bytes(buf, len);
+                let data_ok = match data_raw {
+                    Ok(_) => true,
+                    Err(_) => false,
+                };
+                if data_ok {
+                    let data = match data_raw {
+                        Ok(v) => v,
+                        Err(_) => bytes.empty(),
+                    };
+                    let column = match vec.get(columns, i) {
+                        Some(v) => v,
+                        None => fallback_data_row_column(),
+                    };
+                    let text = decode_data_row_cell(data, column);
+                    values = vec.push(values, Some(text));
+                } else {
+                    let err_value = match data_raw {
+                        Err(err) => err,
+                        Ok(_) => Underflow(),
+                    };
+                    failed = true;
+                    failure = from_buffer(err_value);
+                };
+            }
+        };
+        i = i + 1;
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(PgRow { values: values })
+    }
+}
+
+pub fn parse_command_tag(payload: Bytes) -> Result[String, PgError] {
+    let buf = buffer_from_bytes(payload);
+    map_read_cstring(buf_read_cstring(buf))
+}
+
+pub fn parse_parameter_description(payload: Bytes) -> Result[Vec[Int], PgError] {
+    let buf = buffer_from_bytes(payload);
+    match map_read_i16(buf_read_i16_be(buf)) {
+        Ok(count) => parse_parameter_oids(buf, count),
+        Err(err) => Err(err),
+    }
+}
+
+fn parse_parameter_oids(buf: ByteBuffer, count: Int) -> Result[Vec[Int], PgError] {
+    let mut out: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    let mut failed = false;
+    let mut failure = protocol_error("parameter description parse failed");
+
+    while i < count && !failed {
+        let oid_raw = map_read_i32(buf_read_i32_be(buf));
+        if is_error(oid_raw) {
+            failed = true;
+            failure = error_of(oid_raw, failure);
+        } else {
+            let oid = match oid_raw {
+                Ok(v) => v,
+                Err(_) => 0,
+            };
+            out = vec.push(out, oid);
+        };
+        i = i + 1;
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(out)
+    }
+}
+
+pub fn parse_copy_response(payload: Bytes) -> Result[PgCopyResponse, PgError] {
+    let buf = buffer_from_bytes(payload);
+    let format_raw = map_read_u8(buf_read_u8(buf));
+    if is_error(format_raw) {
+        Err(error_of(format_raw, protocol_error("copy response format decode failed")))
+    } else {
+        let count_raw = map_read_i16(buf_read_i16_be(buf));
+        if is_error(count_raw) {
+            Err(error_of(count_raw, protocol_error("copy response column count decode failed")))
+        } else {
+            let format = match format_raw {
+                Ok(v) => v,
+                Err(_) => 0,
+            };
+            let count = match count_raw {
+                Ok(v) => v,
+                Err(_) => 0,
+            };
+            if count < 0 {
+                Err(protocol_error("copy response column count is negative"))
+            } else if format != 0 && format != 1 {
+                Err(protocol_error("copy response format code is invalid"))
+            } else {
+                let column_formats = parse_copy_column_formats(buf, count);
+                if is_error(column_formats) {
+                    Err(error_of(column_formats, protocol_error("copy response column format decode failed")))
+                } else {
+                    Ok(PgCopyResponse {
+                        format: format,
+                        column_formats: match column_formats {
+                            Ok(v) => v,
+                            Err(_) => vec.new_vec(),
+                        },
+                    })
+                }
+            }
+        }
+    }
+}
+
+fn parse_copy_column_formats(buf: ByteBuffer, count: Int) -> Result[Vec[Int], PgError] {
+    let mut out: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    let mut failed = false;
+    let mut failure = protocol_error("copy response column format decode failed");
+
+    while i < count && !failed {
+        let format_raw = map_read_i16(buf_read_i16_be(buf));
+        if is_error(format_raw) {
+            failed = true;
+            failure = error_of(format_raw, failure);
+        } else {
+            let format = match format_raw {
+                Ok(v) => v,
+                Err(_) => 0,
+            };
+            out = vec.push(out, format);
+        };
+        i = i + 1;
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(out)
+    }
+}
+
+pub fn command_tag_affected_rows(tag: String) -> Int {
+    let parts = string.split(string.trim(tag), " ");
+    if parts.len == 0 {
+        0
+    } else {
+        command_tag_last_int(parts, parts.len - 1)
+    }
+}
+
+fn command_tag_last_int(parts: Vec[String], index: Int) -> Int {
+    let token = match vec.get(parts, index) {
+        Some(v) => v,
+        None => "",
+    };
+    match string.parse_int(token) {
+        Ok(value) => value,
+        Err(_) => if index == 0 {
+            0
+        } else {
+            command_tag_last_int(parts, index - 1)
+        },
+    }
+}
+
+pub fn parse_sasl_mechanisms(payload: Bytes) -> Result[Vec[String], PgError] {
+    let buf = buffer_from_bytes(payload);
+    match map_read_i32(buf_read_i32_be(buf)) {
+        Ok(kind) => parse_sasl_mechanisms_with_kind(buf, kind),
+        Err(err) => Err(err),
+    }
+}
+
+fn parse_sasl_mechanisms_with_kind(buf: ByteBuffer, kind: Int) -> Result[Vec[String], PgError] {
+    if kind != auth_sasl_code() {
+        Err(auth_error("expected SASL auth request"))
+    } else {
+        parse_sasl_mechanism_list(buf)
+    }
+}
+
+fn parse_sasl_mechanism_list(buf: ByteBuffer) -> Result[Vec[String], PgError] {
+    let mut mechs: Vec[String] = vec.new_vec();
+    let mut done = false;
+    let mut failed = false;
+    let mut failure = protocol_error("failed to parse SASL mechanism list");
+
+    while !done && !failed {
+        let mech_raw = map_read_cstring(buf_read_cstring(buf));
+        if is_error(mech_raw) {
+            failed = true;
+            failure = error_of(mech_raw, failure);
+        } else {
+            let mech = match mech_raw {
+                Ok(v) => v,
+                Err(_) => "",
+            };
+            if string_is_empty(mech) {
+                done = true;
+            } else {
+                mechs = vec.push(mechs, mech);
+            }
+        }
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(mechs)
+    }
+}
+
+pub fn has_mechanism(mechanisms: Vec[String], name: String) -> Bool {
+    let mut i = 0;
+    let mut found = false;
+    while i < mechanisms.len && !found {
+        let mech = match vec.get(mechanisms, i) {
+            Some(v) => v,
+            None => "",
+        };
+        if string.len(mech) == string.len(name) && string.contains(mech, name) {
+            found = true;
+        } else {
+            found = found;
+        };
+        i = i + 1;
+    };
+    found
+}
+
+pub fn backend_key_pid(values: Vec[Int]) -> Int {
+    match vec.get(values, 0) {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+pub fn backend_key_secret(values: Vec[Int]) -> Int {
+    match vec.get(values, 1) {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+pub fn parse_message_frame(tag: Int, payload: Bytes) -> PgMessage {
+    PgMessage {
+        tag: tag,
+        payload: payload,
+    }
+}
+
+pub fn format_tag(tag: Int) -> String {
+    codec_concat2("tag=", string.int_to_string(tag))
+}

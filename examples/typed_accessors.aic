@@ -1,0 +1,179 @@
+module pg.examples.typed_accessors;
+
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+import std.io;
+import std.string;
+import std.vec;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_typed(err: PgError, fallback: PgClient) -> PgTypedQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgTypedQueryOutcome {
+        client: fallback,
+        result: empty_typed_result(),
+    }
+}
+
+fn panic_query(err: PgError, fallback: PgClient) -> PgQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: fallback,
+        result: empty_result(),
+    }
+}
+
+fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_execute(client: PgClient, sql: String) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query(err, client),
+    }
+}
+
+fn must_execute_typed(client: PgClient, sql: String) -> PgTypedQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute_typed(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_typed(err, client),
+    }
+}
+
+fn first_cell_as_int(result: PgResult) -> Int {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    let text = match cell {
+        Some(v) => v,
+        None => "0",
+    };
+    match string.parse_int(text) {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+fn first_row(result: PgTypedResult) -> PgTypedRow {
+    match typed_result_row_at(result, 0) {
+        Ok(v) => v,
+        Err(_) => empty_typed_row(),
+    }
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+
+    client = must_execute(client, "DROP TYPE IF EXISTS ptype_019_example_pair").client;
+    client = must_execute(client, "DROP DOMAIN IF EXISTS ptype_019_example_qty").client;
+    client = must_execute(client, "DROP TYPE IF EXISTS ptype_019_example_status").client;
+
+    client = must_execute(client, "CREATE TYPE ptype_019_example_status AS ENUM ('active', 'inactive')").client;
+    client = must_execute(client, "CREATE DOMAIN ptype_019_example_qty AS INT CHECK (VALUE > 0)").client;
+    client = must_execute(client, "CREATE TYPE ptype_019_example_pair AS (id INT, label TEXT)").client;
+
+    client = must_execute(client, "CREATE EXTENSION IF NOT EXISTS citext").client;
+    client = must_execute(client, "CREATE EXTENSION IF NOT EXISTS hstore").client;
+
+    client = register_extension_codec_name(client, "citext_codec", "citext");
+    let hstore_oid_q = must_execute(client, "SELECT oid::int FROM pg_type WHERE typname = 'hstore' LIMIT 1");
+    client = hstore_oid_q.client;
+    let hstore_oid = first_cell_as_int(hstore_oid_q.result);
+    client = register_extension_codec_oid(client, "hstore_codec", hstore_oid);
+
+    let sql = "SELECT '10.0.0.1'::inet, B'1010'::bit(4), ARRAY['alpha', NULL, 'beta']::text[], '[1,10)'::int4range, point(1,2), 'active'::ptype_019_example_status, '42'::ptype_019_example_qty, ROW(1, 'alpha')::ptype_019_example_pair, 'MiXeD'::citext, '\"k\"=>\"v\"'::hstore";
+    let typed = must_execute_typed(client, sql);
+    client = typed.client;
+    let row = first_row(typed.result);
+
+    let inet = match typed_row_get_inet(row, 0) {
+        Ok(v) => v,
+        Err(err) => err,
+    };
+    let bit = match typed_row_get_bit(row, 1) {
+        Ok(v) => v,
+        Err(err) => err,
+    };
+    let text_array_len = match typed_row_get_text_array(row, 2) {
+        Ok(v) => string.int_to_string(v.len),
+        Err(err) => err,
+    };
+    let range_text = match typed_row_get_int4_range(row, 3) {
+        Ok(v) => match v.lower {
+            Inclusive(x) => x,
+            _ => "",
+        },
+        Err(err) => err,
+    };
+    let point_text = match typed_row_get_point(row, 4) {
+        Ok(v) => string.format("({0},{1})", vec.append(vec.vec_of(string.float_to_string(v.x)), vec.vec_of(string.float_to_string(v.y)))),
+        Err(err) => err,
+    };
+    let enum_label = match typed_row_get_enum(row, 5) {
+        Ok(v) => v.label,
+        Err(err) => err,
+    };
+    let domain_text = match typed_row_get_domain(row, 6) {
+        Ok(v) => v.text,
+        Err(err) => err,
+    };
+    let composite_fields = match typed_row_get_composite(row, 7) {
+        Ok(v) => string.int_to_string(v.fields.len),
+        Err(err) => err,
+    };
+    let citext_codec = match typed_row_get_extension(row, 8) {
+        Ok(v) => v.codec_name,
+        Err(err) => err,
+    };
+    let hstore_codec = match typed_row_get_extension(row, 9) {
+        Ok(v) => v.codec_name,
+        Err(err) => err,
+    };
+
+    println_str(string.format("inet={0}", vec.vec_of(inet)));
+    println_str(string.format("bit={0}", vec.vec_of(bit)));
+    println_str(string.format("text[] len={0}", vec.vec_of(text_array_len)));
+    println_str(string.format("int4range lower={0}", vec.vec_of(range_text)));
+    println_str(string.format("point={0}", vec.vec_of(point_text)));
+    println_str(string.format("enum={0} domain={1} composite_fields={2}", vec.append(vec.append(vec.vec_of(enum_label), vec.vec_of(domain_text)), vec.vec_of(composite_fields))));
+    println_str(string.format("extension codecs: citext={0}, hstore={1}", vec.append(vec.vec_of(citext_codec), vec.vec_of(hstore_codec))));
+
+    client = must_execute(client, "DROP TYPE IF EXISTS ptype_019_example_pair").client;
+    client = must_execute(client, "DROP DOMAIN IF EXISTS ptype_019_example_qty").client;
+    client = must_execute(client, "DROP TYPE IF EXISTS ptype_019_example_status").client;
+
+    client = match close(client) {
+        Ok(next) => next,
+        Err(err) => panic_client(err, client),
+    };
+    let _closed_ok = client.closed;
+    0
+}

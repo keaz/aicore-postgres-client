@@ -1,0 +1,58 @@
+module pg.examples.config_from_env;
+
+import std.io;
+import std.string;
+import std.vec;
+import pg.config;
+import pg.errors;
+
+fn panic_config(err: PgError) -> PgConfig effects { io } capabilities { io } {
+    panic(message(err));
+    default_config()
+}
+
+fn must_config(raw: Result[PgConfig, PgError]) -> PgConfig effects { io } capabilities { io } {
+    match raw {
+        Ok(cfg) => cfg,
+        Err(err) => panic_config(err),
+    }
+}
+
+fn env_pair(key: String, value: String) -> PgEnvVar {
+    PgEnvVar {
+        key: key,
+        value: value,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    // Precedence composition:
+    // defaults -> env -> URI -> code
+    let env_vars = vec.append(
+        vec.append(
+            vec.vec_of(env_pair("PGHOST", "env-host")),
+            vec.vec_of(env_pair("PGPORT", "6200"))
+        ),
+        vec.append(
+            vec.vec_of(env_pair("PGUSER", "env_user")),
+            vec.append(
+                vec.vec_of(env_pair("PGDATABASE", "env_db")),
+                vec.vec_of(env_pair("PGCONNECT_TIMEOUT_MS", "2500"))
+            )
+        )
+    );
+    let from_env = must_config(apply_env_overrides(default_config(), env_vars));
+    let from_uri = must_config(parse_uri_conninfo_with_base(
+        from_env,
+        "postgresql://uri_user@uri-host/app_db?connect_timeout=3&sslmode=prefer"
+    ));
+    let final_cfg = set_host_port(from_uri, "127.0.0.1", from_uri.port);
+
+    println_str(string.format("address={0}", vec.vec_of(address(final_cfg))));
+    println_str(string.format("user={0}", vec.vec_of(final_cfg.user)));
+    println_str(string.format("database={0}", vec.vec_of(final_cfg.database)));
+    println_str(string.format("connect_timeout_ms={0}", vec.vec_of(string.int_to_string(final_cfg.connect_timeout_ms))));
+    println_str(string.format("io_timeout_ms={0}", vec.vec_of(string.int_to_string(final_cfg.io_timeout_ms))));
+
+    0
+}

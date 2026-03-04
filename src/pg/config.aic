@@ -1,0 +1,1170 @@
+module pg.config;
+
+import std.bytes;
+import std.string;
+import std.vec;
+import pg.errors;
+
+pub struct PgConfig {
+    pub host: String,
+    pub port: Int,
+    pub user: String,
+    pub password: String,
+    pub database: String,
+    pub application_name: String,
+    pub connect_timeout_ms: Int,
+    pub io_timeout_ms: Int,
+    pub max_frame_bytes: Int,
+    pub prefer_tls: Bool,
+    pub require_tls: Bool,
+    pub tls_verify_server: Bool,
+}
+
+struct UriHostPort {
+    host: String,
+    port: Int,
+}
+
+struct UriQueryState {
+    cfg: PgConfig,
+    failed: Bool,
+    error: PgError,
+}
+
+pub struct PgEnvVar {
+    pub key: String,
+    pub value: String,
+}
+
+struct SslModeFlags {
+    prefer_tls: Bool,
+    require_tls: Bool,
+    tls_verify_server: Bool,
+}
+
+struct EnvApplyState {
+    cfg: PgConfig,
+    failed: Bool,
+    error: PgError,
+}
+
+pub fn default_config() -> PgConfig {
+    PgConfig {
+        host: "127.0.0.1",
+        port: 5432,
+        user: "postgres",
+        password: "",
+        database: "postgres",
+        application_name: "aic-postgres-client",
+        connect_timeout_ms: 5000,
+        io_timeout_ms: 5000,
+        max_frame_bytes: 16777216,
+        prefer_tls: false,
+        require_tls: false,
+        tls_verify_server: true,
+    }
+}
+
+pub fn with_auth(config: PgConfig, user: String, password: String, database: String) -> PgConfig {
+    PgConfig {
+        host: config.host,
+        port: config.port,
+        user: user,
+        password: password,
+        database: database,
+        application_name: config.application_name,
+        connect_timeout_ms: config.connect_timeout_ms,
+        io_timeout_ms: config.io_timeout_ms,
+        max_frame_bytes: config.max_frame_bytes,
+        prefer_tls: config.prefer_tls,
+        require_tls: config.require_tls,
+        tls_verify_server: config.tls_verify_server,
+    }
+}
+
+pub fn set_host_port(config: PgConfig, host: String, port: Int) -> PgConfig {
+    PgConfig {
+        host: host,
+        port: port,
+        user: config.user,
+        password: config.password,
+        database: config.database,
+        application_name: config.application_name,
+        connect_timeout_ms: config.connect_timeout_ms,
+        io_timeout_ms: config.io_timeout_ms,
+        max_frame_bytes: config.max_frame_bytes,
+        prefer_tls: config.prefer_tls,
+        require_tls: config.require_tls,
+        tls_verify_server: config.tls_verify_server,
+    }
+}
+
+pub fn set_timeouts(config: PgConfig, connect_timeout_ms: Int, io_timeout_ms: Int) -> PgConfig {
+    PgConfig {
+        host: config.host,
+        port: config.port,
+        user: config.user,
+        password: config.password,
+        database: config.database,
+        application_name: config.application_name,
+        connect_timeout_ms: connect_timeout_ms,
+        io_timeout_ms: io_timeout_ms,
+        max_frame_bytes: config.max_frame_bytes,
+        prefer_tls: config.prefer_tls,
+        require_tls: config.require_tls,
+        tls_verify_server: config.tls_verify_server,
+    }
+}
+
+fn set_config_application_name(config: PgConfig, application_name: String) -> PgConfig {
+    PgConfig {
+        host: config.host,
+        port: config.port,
+        user: config.user,
+        password: config.password,
+        database: config.database,
+        application_name: application_name,
+        connect_timeout_ms: config.connect_timeout_ms,
+        io_timeout_ms: config.io_timeout_ms,
+        max_frame_bytes: config.max_frame_bytes,
+        prefer_tls: config.prefer_tls,
+        require_tls: config.require_tls,
+        tls_verify_server: config.tls_verify_server,
+    }
+}
+
+pub fn set_tls(config: PgConfig, prefer_tls: Bool, require_tls: Bool, verify_server: Bool) -> PgConfig {
+    PgConfig {
+        host: config.host,
+        port: config.port,
+        user: config.user,
+        password: config.password,
+        database: config.database,
+        application_name: config.application_name,
+        connect_timeout_ms: config.connect_timeout_ms,
+        io_timeout_ms: config.io_timeout_ms,
+        max_frame_bytes: config.max_frame_bytes,
+        prefer_tls: prefer_tls,
+        require_tls: require_tls,
+        tls_verify_server: verify_server,
+    }
+}
+
+pub fn address(config: PgConfig) -> String {
+    string.format("{0}:{1}", vec.append(vec.vec_of(config.host), vec.vec_of(string.int_to_string(config.port))))
+}
+
+pub fn normalize(config: PgConfig) -> Result[PgConfig, PgError] {
+    if string_is_empty(string.trim(config.host)) {
+        Err(config_error("host must not be empty"))
+    } else if config.port <= 0 || config.port > 65535 {
+        Err(config_error("port must be in 1..65535"))
+    } else if string_is_empty(config.user) {
+        Err(config_error("user must not be empty"))
+    } else if string_is_empty(config.database) {
+        Err(config_error("database must not be empty"))
+    } else if config.connect_timeout_ms <= 0 || config.io_timeout_ms <= 0 {
+        Err(config_error("timeouts must be positive"))
+    } else if config.max_frame_bytes < 1024 {
+        Err(config_error("max_frame_bytes must be >= 1024"))
+    } else if config.require_tls && !config.prefer_tls {
+        Err(config_error("require_tls implies prefer_tls"))
+    } else {
+        Ok(config)
+    }
+}
+
+pub fn parse_kv_conninfo(text: String) -> Result[PgConfig, PgError] {
+    parse_kv_conninfo_with_base(default_config(), text)
+}
+
+pub fn parse_kv_conninfo_with_base(base: PgConfig, text: String) -> Result[PgConfig, PgError] {
+    let mut cfg = base;
+    let tokens = string.split(string.trim(text), " ");
+    let mut i = 0;
+
+    while i < tokens.len {
+        let token = match vec.get(tokens, i) {
+            Some(value) => value,
+            None => "",
+        };
+        cfg = if !string_is_empty(token) {
+            let parts_opt = string.split_first(token, "=");
+            match parts_opt {
+                Some(parts) => apply_kv(cfg, parts),
+                None => cfg,
+            }
+        } else {
+            cfg
+        };
+        i = i + 1;
+    };
+
+    normalize(cfg)
+}
+
+pub fn parse_uri_conninfo(text: String) -> Result[PgConfig, PgError] {
+    parse_uri_conninfo_with_base(default_config(), text)
+}
+
+pub fn parse_uri_conninfo_with_base(base: PgConfig, text: String) -> Result[PgConfig, PgError] {
+    let trimmed = string.trim(text);
+    let lowered = string.to_lower(trimmed);
+    let uri_body: Result[String, PgError] = if string.starts_with(lowered, "postgres://") {
+        Ok(string.substring(trimmed, string.len("postgres://"), string.len(trimmed)))
+    } else if string.starts_with(lowered, "postgresql://") {
+        Ok(string.substring(trimmed, string.len("postgresql://"), string.len(trimmed)))
+    } else {
+        Err(config_error("conninfo URI must start with postgres:// or postgresql://"))
+    };
+
+    match uri_body {
+        Ok(body) => parse_uri_conninfo_body(base, body),
+        Err(err) => Err(err),
+    }
+}
+
+pub fn parse_conninfo(text: String) -> Result[PgConfig, PgError] {
+    parse_conninfo_with_base(default_config(), text)
+}
+
+pub fn parse_conninfo_with_base(base: PgConfig, text: String) -> Result[PgConfig, PgError] {
+    let trimmed = string.trim(text);
+    let lowered = string.to_lower(trimmed);
+    if string.starts_with(lowered, "postgres://") || string.starts_with(lowered, "postgresql://") {
+        parse_uri_conninfo_with_base(base, trimmed)
+    } else {
+        parse_kv_conninfo_with_base(base, trimmed)
+    }
+}
+
+pub fn apply_env_overrides(config: PgConfig, env_vars: Vec[PgEnvVar]) -> Result[PgConfig, PgError] {
+    let mut state = env_apply_state_ok(config);
+    state = apply_env_key_from_vars(state, env_vars, "PGHOST");
+    state = apply_env_key_from_vars(state, env_vars, "PGPORT");
+    state = apply_env_key_from_vars(state, env_vars, "PGUSER");
+    state = apply_env_key_from_vars(state, env_vars, "PGPASSWORD");
+    state = apply_env_key_from_vars(state, env_vars, "PGDATABASE");
+    state = apply_env_key_from_vars(state, env_vars, "PGSSLMODE");
+    state = apply_env_key_from_vars(state, env_vars, "PGCONNECT_TIMEOUT");
+    state = apply_env_key_from_vars(state, env_vars, "PGCONNECT_TIMEOUT_MS");
+    state = apply_env_key_from_vars(state, env_vars, "PGIO_TIMEOUT_MS");
+
+    if state.failed {
+        Err(state.error)
+    } else {
+        normalize(state.cfg)
+    }
+}
+
+fn parse_uri_conninfo_body(base: PgConfig, uri_body: String) -> Result[PgConfig, PgError] {
+    if string.contains(uri_body, "#") {
+        Err(config_error("conninfo URI fragments are not supported"))
+    } else {
+        let split_query = string.split_first(uri_body, "?");
+        let authority_and_path = match split_query {
+            Some(parts) => match vec.get(parts, 0) {
+                Some(v) => v,
+                None => "",
+            },
+            None => uri_body,
+        };
+        let query = match split_query {
+            Some(parts) => match vec.get(parts, 1) {
+                Some(v) => v,
+                None => "",
+            },
+            None => "",
+        };
+
+        if string_is_empty(authority_and_path) && string_is_empty(query) {
+            Err(config_error("conninfo URI host must not be empty"))
+        } else {
+            let split_path = string.index_of(authority_and_path, "/");
+            let authority = match split_path {
+                Some(index) => string.substring(authority_and_path, 0, index),
+                None => authority_and_path,
+            };
+            let database_path = match split_path {
+                Some(index) => string.substring(authority_and_path, index + 1, string.len(authority_and_path)),
+                None => "",
+            };
+
+            let parsed_authority = parse_uri_authority(base, authority);
+            match parsed_authority {
+                Err(err) => Err(err),
+                Ok(cfg_with_authority) => parse_uri_conninfo_after_authority(cfg_with_authority, database_path, query),
+            }
+        }
+    }
+}
+
+fn parse_uri_conninfo_after_authority(cfg_with_authority: PgConfig, database_path: String, query: String) -> Result[PgConfig, PgError] {
+    let parsed_database_path = parse_uri_database_path(cfg_with_authority, database_path);
+    match parsed_database_path {
+        Err(err) => Err(err),
+        Ok(cfg_with_database) => parse_uri_conninfo_after_database(cfg_with_database, query),
+    }
+}
+
+fn parse_uri_conninfo_after_database(cfg_with_database: PgConfig, query: String) -> Result[PgConfig, PgError] {
+    let parsed_query = apply_uri_query(cfg_with_database, query);
+    match parsed_query {
+        Err(err) => Err(err),
+        Ok(cfg_final) => normalize(cfg_final),
+    }
+}
+
+fn env_apply_state_ok(cfg: PgConfig) -> EnvApplyState {
+    EnvApplyState {
+        cfg: cfg,
+        failed: false,
+        error: config_error(""),
+    }
+}
+
+fn env_apply_state_failed(cfg: PgConfig, err: PgError) -> EnvApplyState {
+    EnvApplyState {
+        cfg: cfg,
+        failed: true,
+        error: err,
+    }
+}
+
+fn apply_env_key_from_vars(state: EnvApplyState, env_vars: Vec[PgEnvVar], key: String) -> EnvApplyState {
+    if state.failed {
+        state
+    } else {
+        let value_opt = env_var_value(env_vars, key);
+        match value_opt {
+            None => state,
+            Some(raw_value) => apply_env_key_from_value(state, key, raw_value),
+        }
+    }
+}
+
+fn apply_env_key_from_value(state: EnvApplyState, key: String, raw_value: String) -> EnvApplyState {
+    let applied = apply_single_env_override(state.cfg, key, raw_value);
+    match applied {
+        Err(err) => env_apply_state_failed(state.cfg, err),
+        Ok(next_cfg) => env_apply_state_ok(next_cfg),
+    }
+}
+
+fn env_var_value(env_vars: Vec[PgEnvVar], key: String) -> Option[String] {
+    let mut found: Option[String] = None();
+    let mut i = 0;
+
+    while i < env_vars.len {
+        let entry = match vec.get(env_vars, i) {
+            Some(value) => value,
+            None => PgEnvVar {
+                key: "",
+                value: "",
+            },
+        };
+        if string_equals(entry.key, key) {
+            found = Some(entry.value);
+        } else {
+            found = found;
+        };
+        i = i + 1;
+    };
+
+    found
+}
+
+fn apply_single_env_override(cfg: PgConfig, key: String, raw_value: String) -> Result[PgConfig, PgError] {
+    if string_equals(key, "PGHOST") {
+        let parsed = parse_env_non_empty_value(key, raw_value);
+        match parsed {
+            Err(err) => Err(err),
+            Ok(host) => Ok(set_host_port(cfg, host, cfg.port)),
+        }
+    } else if string_equals(key, "PGPORT") {
+        let parsed = parse_env_port(raw_value);
+        match parsed {
+            Err(err) => Err(err),
+            Ok(port) => Ok(set_host_port(cfg, cfg.host, port)),
+        }
+    } else if string_equals(key, "PGUSER") {
+        let parsed = parse_env_non_empty_value(key, raw_value);
+        match parsed {
+            Err(err) => Err(err),
+            Ok(user) => Ok(with_auth(cfg, user, cfg.password, cfg.database)),
+        }
+    } else if string_equals(key, "PGPASSWORD") {
+        Ok(with_auth(cfg, cfg.user, raw_value, cfg.database))
+    } else if string_equals(key, "PGDATABASE") {
+        let parsed = parse_env_non_empty_value(key, raw_value);
+        match parsed {
+            Err(err) => Err(err),
+            Ok(database) => Ok(with_auth(cfg, cfg.user, cfg.password, database)),
+        }
+    } else if string_equals(key, "PGSSLMODE") {
+        apply_env_sslmode(cfg, key, raw_value)
+    } else if string_equals(key, "PGCONNECT_TIMEOUT") {
+        let parsed_seconds = parse_env_positive_int_with_context(key, raw_value, "seconds");
+        match parsed_seconds {
+            Err(err) => Err(err),
+            Ok(seconds) => Ok(set_timeouts(cfg, seconds * 1000, cfg.io_timeout_ms)),
+        }
+    } else if string_equals(key, "PGCONNECT_TIMEOUT_MS") {
+        let parsed_ms = parse_env_positive_int_with_context(key, raw_value, "milliseconds");
+        match parsed_ms {
+            Err(err) => Err(err),
+            Ok(connect_timeout_ms) => Ok(set_timeouts(cfg, connect_timeout_ms, cfg.io_timeout_ms)),
+        }
+    } else if string_equals(key, "PGIO_TIMEOUT_MS") {
+        let parsed_ms = parse_env_positive_int_with_context(key, raw_value, "milliseconds");
+        match parsed_ms {
+            Err(err) => Err(err),
+            Ok(io_timeout_ms) => Ok(set_timeouts(cfg, cfg.connect_timeout_ms, io_timeout_ms)),
+        }
+    } else {
+        Ok(cfg)
+    }
+}
+
+fn parse_env_non_empty_value(key: String, raw_value: String) -> Result[String, PgError] {
+    if string_is_empty(string.trim(raw_value)) {
+        Err(env_var_error(key, "must not be empty"))
+    } else {
+        Ok(raw_value)
+    }
+}
+
+fn parse_env_port(raw_value: String) -> Result[Int, PgError] {
+    let key = "PGPORT";
+    let trimmed = string.trim(raw_value);
+    if string_is_empty(trimmed) {
+        Err(env_var_error(key, "must not be empty"))
+    } else {
+        let parsed = string.parse_int(trimmed);
+        match parsed {
+            Err(_) => Err(env_var_error(key, "must be an integer in 1..65535")),
+            Ok(port) => parse_env_port_value(key, port),
+        }
+    }
+}
+
+fn parse_env_port_value(key: String, port: Int) -> Result[Int, PgError] {
+    if port <= 0 || port > 65535 {
+        Err(env_var_error(key, "must be an integer in 1..65535"))
+    } else {
+        Ok(port)
+    }
+}
+
+fn parse_env_positive_int_with_context(key: String, raw_value: String, unit: String) -> Result[Int, PgError] {
+    let trimmed = string.trim(raw_value);
+    if string_is_empty(trimmed) {
+        Err(env_var_error(key, "must not be empty"))
+    } else {
+        let parsed = string.parse_int(trimmed);
+        match parsed {
+            Err(_) => Err(env_var_error(
+                key,
+                string.format("must be a positive integer ({0})", vec.vec_of(unit))
+            )),
+            Ok(value) => parse_env_positive_int_with_context_value(key, value, unit),
+        }
+    }
+}
+
+fn parse_env_positive_int_with_context_value(key: String, value: Int, unit: String) -> Result[Int, PgError] {
+    if value <= 0 {
+        Err(env_var_error(
+            key,
+            string.format("must be a positive integer ({0})", vec.vec_of(unit))
+        ))
+    } else {
+        Ok(value)
+    }
+}
+
+fn apply_env_sslmode(cfg: PgConfig, key: String, raw_value: String) -> Result[PgConfig, PgError] {
+    let normalized = string.to_lower(string.trim(raw_value));
+    if string_is_empty(normalized) {
+        Err(env_var_error(key, "must not be empty"))
+    } else {
+        let flags = sslmode_flags_from_text(normalized);
+        match flags {
+            None => Err(env_var_error(
+                key,
+                "must be one of disable, allow, prefer, require, verify-ca, verify-full"
+            )),
+            Some(values) => Ok(set_tls(cfg, values.prefer_tls, values.require_tls, values.tls_verify_server)),
+        }
+    }
+}
+
+fn parse_uri_authority(cfg: PgConfig, authority: String) -> Result[PgConfig, PgError] {
+    if string_is_empty(authority) {
+        Ok(cfg)
+    } else {
+        let at_index = string.last_index_of(authority, "@");
+        let has_user_info = match at_index {
+            Some(_) => true,
+            None => false,
+        };
+        let user_info = match at_index {
+            Some(index) => string.substring(authority, 0, index),
+            None => "",
+        };
+        let host_port = match at_index {
+            Some(index) => string.substring(authority, index + 1, string.len(authority)),
+            None => authority,
+        };
+
+        let with_auth_cfg: Result[PgConfig, PgError] = if has_user_info {
+            parse_uri_userinfo(cfg, user_info)
+        } else {
+            Ok(cfg)
+        };
+
+        match with_auth_cfg {
+            Err(err) => Err(err),
+            Ok(cfg_with_auth) => parse_uri_authority_host_port(cfg_with_auth, host_port),
+        }
+    }
+}
+
+fn parse_uri_authority_host_port(cfg_with_auth: PgConfig, host_port: String) -> Result[PgConfig, PgError] {
+    let parsed_host_port = parse_uri_host_port(host_port, cfg_with_auth.port);
+    match parsed_host_port {
+        Err(err) => Err(err),
+        Ok(parsed) => Ok(set_host_port(cfg_with_auth, parsed.host, parsed.port)),
+    }
+}
+
+fn parse_uri_userinfo(cfg: PgConfig, user_info: String) -> Result[PgConfig, PgError] {
+    if string_is_empty(user_info) {
+        Err(config_error("conninfo URI user section must not be empty"))
+    } else {
+        let split_userinfo = string.split_first(user_info, ":");
+        let user_raw = match split_userinfo {
+            Some(parts) => match vec.get(parts, 0) {
+                Some(v) => v,
+                None => "",
+            },
+            None => user_info,
+        };
+        let password_raw = match split_userinfo {
+            Some(parts) => match vec.get(parts, 1) {
+                Some(v) => v,
+                None => "",
+            },
+            None => "",
+        };
+
+        let user_decoded = uri_percent_decode(user_raw, "username");
+        match user_decoded {
+            Err(err) => Err(err),
+            Ok(user) => parse_uri_userinfo_with_user(cfg, user, password_raw),
+        }
+    }
+}
+
+fn parse_uri_userinfo_with_user(cfg: PgConfig, user: String, password_raw: String) -> Result[PgConfig, PgError] {
+    if string_is_empty(user) {
+        Err(config_error("conninfo URI username must not be empty"))
+    } else {
+        let password_decoded = uri_percent_decode(password_raw, "password");
+        match password_decoded {
+            Err(err) => Err(err),
+            Ok(password) => Ok(with_auth(cfg, user, password, cfg.database)),
+        }
+    }
+}
+
+fn parse_uri_database_path(cfg: PgConfig, database_path: String) -> Result[PgConfig, PgError] {
+    if string_is_empty(database_path) {
+        Ok(cfg)
+    } else if string.contains(database_path, "/") {
+        Err(config_error("conninfo URI database path must contain a single segment"))
+    } else {
+        let decoded_database = uri_percent_decode(database_path, "database path");
+        match decoded_database {
+            Err(err) => Err(err),
+            Ok(database) => parse_uri_database_value(cfg, database),
+        }
+    }
+}
+
+fn parse_uri_database_value(cfg: PgConfig, database: String) -> Result[PgConfig, PgError] {
+    if string_is_empty(database) {
+        Err(config_error("conninfo URI database must not be empty"))
+    } else {
+        Ok(with_auth(cfg, cfg.user, cfg.password, database))
+    }
+}
+
+fn parse_uri_host_port(host_port: String, default_port: Int) -> Result[UriHostPort, PgError] {
+    if string_is_empty(host_port) {
+        Err(config_error("conninfo URI host must not be empty"))
+    } else if string.starts_with(host_port, "[") {
+        parse_uri_ipv6_host_port(host_port, default_port)
+    } else {
+        parse_uri_standard_host_port(host_port, default_port)
+    }
+}
+
+fn parse_uri_ipv6_host_port(host_port: String, default_port: Int) -> Result[UriHostPort, PgError] {
+    let close_bracket = string.index_of(host_port, "]");
+    match close_bracket {
+        None => Err(config_error("conninfo URI host has an unterminated IPv6 literal")),
+        Some(close_index) => parse_uri_ipv6_host_port_with_close(host_port, default_port, close_index),
+    }
+}
+
+fn parse_uri_ipv6_host_port_with_close(host_port: String, default_port: Int, close_index: Int) -> Result[UriHostPort, PgError] {
+    let host_raw = string.substring(host_port, 1, close_index);
+    let rest = string.substring(host_port, close_index + 1, string.len(host_port));
+    let decoded_host = uri_percent_decode(host_raw, "host");
+    match decoded_host {
+        Err(err) => Err(err),
+        Ok(host) => parse_uri_ipv6_host_port_with_host(host, rest, default_port),
+    }
+}
+
+fn parse_uri_ipv6_host_port_with_host(host: String, rest: String, default_port: Int) -> Result[UriHostPort, PgError] {
+    if string_is_empty(host) {
+        Err(config_error("conninfo URI host must not be empty"))
+    } else {
+        let parsed_port: Result[Int, PgError] = if string_is_empty(rest) {
+            Ok(default_port)
+        } else if string.starts_with(rest, ":") {
+            parse_uri_port(string.substring(rest, 1, string.len(rest)))
+        } else {
+            Err(config_error("conninfo URI host/port section is invalid"))
+        };
+        match parsed_port {
+            Err(err) => Err(err),
+            Ok(port) => Ok(UriHostPort {
+                host: host,
+                port: port,
+            }),
+        }
+    }
+}
+
+fn parse_uri_standard_host_port(host_port: String, default_port: Int) -> Result[UriHostPort, PgError] {
+    let first_colon = string.index_of(host_port, ":");
+    let last_colon = string.last_index_of(host_port, ":");
+    let has_multiple_colons = match first_colon {
+        Some(first) => match last_colon {
+            Some(last) => first != last,
+            None => false,
+        },
+        None => false,
+    };
+
+    if has_multiple_colons {
+        Err(config_error("conninfo URI IPv6 hosts must be enclosed in []"))
+    } else {
+        let has_port = match first_colon {
+            Some(_) => true,
+            None => false,
+        };
+        let host_raw = match first_colon {
+            Some(index) => string.substring(host_port, 0, index),
+            None => host_port,
+        };
+        let port_raw = match first_colon {
+            Some(index) => string.substring(host_port, index + 1, string.len(host_port)),
+            None => "",
+        };
+
+        let decoded_host = uri_percent_decode(host_raw, "host");
+        match decoded_host {
+            Err(err) => Err(err),
+            Ok(host) => parse_uri_standard_host_port_with_host(host, has_port, port_raw, default_port),
+        }
+    }
+}
+
+fn parse_uri_standard_host_port_with_host(host: String, has_port: Bool, port_raw: String, default_port: Int) -> Result[UriHostPort, PgError] {
+    if string_is_empty(host) {
+        Err(config_error("conninfo URI host must not be empty"))
+    } else {
+        let parsed_port: Result[Int, PgError] = if has_port {
+            parse_uri_port(port_raw)
+        } else {
+            Ok(default_port)
+        };
+        match parsed_port {
+            Err(err) => Err(err),
+            Ok(port) => Ok(UriHostPort {
+                host: host,
+                port: port,
+            }),
+        }
+    }
+}
+
+fn parse_uri_port(port_text: String) -> Result[Int, PgError] {
+    let trimmed = string.trim(port_text);
+    if string_is_empty(trimmed) {
+        Err(config_error("conninfo URI port must not be empty"))
+    } else {
+        let parsed = string.parse_int(trimmed);
+        match parsed {
+            Err(_) => Err(config_error("conninfo URI port must be an integer")),
+            Ok(port) => parse_uri_port_value(port),
+        }
+    }
+}
+
+fn parse_uri_port_value(port: Int) -> Result[Int, PgError] {
+    if port <= 0 || port > 65535 {
+        Err(config_error("conninfo URI port must be in 1..65535"))
+    } else {
+        Ok(port)
+    }
+}
+
+fn apply_uri_query(cfg: PgConfig, query: String) -> Result[PgConfig, PgError] {
+    if string_is_empty(query) {
+        Ok(cfg)
+    } else {
+        let pairs = string.split(query, "&");
+        let mut state = uri_query_state_ok(cfg);
+        let mut i = 0;
+
+        while i < pairs.len && !state.failed {
+            let pair = match vec.get(pairs, i) {
+                Some(v) => v,
+                None => "",
+            };
+            state = apply_uri_query_pair_to_state(state, pair);
+            i = i + 1;
+        };
+
+        if state.failed {
+            Err(state.error)
+        } else {
+            Ok(state.cfg)
+        }
+    }
+}
+
+fn uri_query_state_ok(cfg: PgConfig) -> UriQueryState {
+    UriQueryState {
+        cfg: cfg,
+        failed: false,
+        error: config_error(""),
+    }
+}
+
+fn uri_query_state_failed(cfg: PgConfig, err: PgError) -> UriQueryState {
+    UriQueryState {
+        cfg: cfg,
+        failed: true,
+        error: err,
+    }
+}
+
+fn apply_uri_query_pair_to_state(state: UriQueryState, pair: String) -> UriQueryState {
+    if state.failed || string_is_empty(pair) {
+        state
+    } else {
+        let parsed_pair = parse_uri_query_pair(pair);
+        match parsed_pair {
+            Err(err) => uri_query_state_failed(state.cfg, err),
+            Ok(parts) => apply_uri_query_parts_to_state(state.cfg, parts),
+        }
+    }
+}
+
+fn apply_uri_query_parts_to_state(cfg: PgConfig, parts: Vec[String]) -> UriQueryState {
+    let key = match vec.get(parts, 0) {
+        Some(v) => v,
+        None => "",
+    };
+    let value = match vec.get(parts, 1) {
+        Some(v) => v,
+        None => "",
+    };
+    let applied = apply_uri_query_option(cfg, key, value);
+    match applied {
+        Err(err) => uri_query_state_failed(cfg, err),
+        Ok(next_cfg) => uri_query_state_ok(next_cfg),
+    }
+}
+
+fn parse_uri_query_pair(pair: String) -> Result[Vec[String], PgError] {
+    let split_pair = string.split_first(pair, "=");
+    let key_raw = match split_pair {
+        Some(parts) => match vec.get(parts, 0) {
+            Some(v) => v,
+            None => "",
+        },
+        None => pair,
+    };
+    let value_raw = match split_pair {
+        Some(parts) => match vec.get(parts, 1) {
+            Some(v) => v,
+            None => "",
+        },
+        None => "",
+    };
+
+    let key_decoded = uri_percent_decode(key_raw, "query key");
+    match key_decoded {
+        Err(err) => Err(err),
+        Ok(key) => parse_uri_query_pair_with_key(key, value_raw),
+    }
+}
+
+fn parse_uri_query_pair_with_key(key: String, value_raw: String) -> Result[Vec[String], PgError] {
+    if string_is_empty(string.trim(key)) {
+        Err(config_error("conninfo URI query parameter key must not be empty"))
+    } else {
+        let value_decoded = uri_percent_decode(value_raw, "query value");
+        match value_decoded {
+            Err(err) => Err(err),
+            Ok(value) => Ok(vec.append(vec.vec_of(key), vec.vec_of(value))),
+        }
+    }
+}
+
+fn apply_uri_query_option(cfg: PgConfig, raw_key: String, raw_value: String) -> Result[PgConfig, PgError] {
+    let key = string.to_lower(string.trim(raw_key));
+
+    if string_equals(key, "sslmode") {
+        apply_uri_sslmode(cfg, raw_value)
+    } else if string_equals(key, "timeout") {
+        let timeout_raw = parse_uri_positive_option_int(key, raw_value);
+        match timeout_raw {
+            Err(err) => Err(err),
+            Ok(timeout_ms) => Ok(set_timeouts(cfg, timeout_ms, timeout_ms)),
+        }
+    } else if string_equals(key, "connect_timeout") {
+        let timeout_seconds_raw = parse_uri_positive_option_int(key, raw_value);
+        match timeout_seconds_raw {
+            Err(err) => Err(err),
+            Ok(timeout_seconds) => Ok(set_timeouts(cfg, timeout_seconds * 1000, cfg.io_timeout_ms)),
+        }
+    } else if string_equals(key, "connect_timeout_ms") {
+        let timeout_raw = parse_uri_positive_option_int(key, raw_value);
+        match timeout_raw {
+            Err(err) => Err(err),
+            Ok(timeout_ms) => Ok(set_timeouts(cfg, timeout_ms, cfg.io_timeout_ms)),
+        }
+    } else if string_equals(key, "io_timeout_ms") {
+        let timeout_raw = parse_uri_positive_option_int(key, raw_value);
+        match timeout_raw {
+            Err(err) => Err(err),
+            Ok(timeout_ms) => Ok(set_timeouts(cfg, cfg.connect_timeout_ms, timeout_ms)),
+        }
+    } else if string_equals(key, "application_name") {
+        Ok(set_config_application_name(cfg, raw_value))
+    } else if string_equals(key, "host") {
+        if string_is_empty(raw_value) {
+            Err(uri_option_error(key, "must not be empty"))
+        } else {
+            Ok(set_host_port(cfg, raw_value, cfg.port))
+        }
+    } else if string_equals(key, "port") {
+        let parsed_port = parse_uri_port(raw_value);
+        match parsed_port {
+            Err(_) => Err(uri_option_error(key, "must be an integer in 1..65535")),
+            Ok(port) => Ok(set_host_port(cfg, cfg.host, port)),
+        }
+    } else if string_equals(key, "user") {
+        if string_is_empty(raw_value) {
+            Err(uri_option_error(key, "must not be empty"))
+        } else {
+            Ok(with_auth(cfg, raw_value, cfg.password, cfg.database))
+        }
+    } else if string_equals(key, "password") {
+        Ok(with_auth(cfg, cfg.user, raw_value, cfg.database))
+    } else if string_equals(key, "dbname") || string_equals(key, "database") {
+        if string_is_empty(raw_value) {
+            Err(uri_option_error(key, "must not be empty"))
+        } else {
+            Ok(with_auth(cfg, cfg.user, cfg.password, raw_value))
+        }
+    } else if string_equals(key, "prefer_tls") {
+        let parsed = parse_uri_bool_option(key, raw_value);
+        match parsed {
+            Err(err) => Err(err),
+            Ok(value) => Ok(set_tls(cfg, value, cfg.require_tls, cfg.tls_verify_server)),
+        }
+    } else if string_equals(key, "require_tls") {
+        let parsed = parse_uri_bool_option(key, raw_value);
+        match parsed {
+            Err(err) => Err(err),
+            Ok(value) => Ok(set_tls(cfg, cfg.prefer_tls, value, cfg.tls_verify_server)),
+        }
+    } else if string_equals(key, "tls_verify_server") {
+        let parsed = parse_uri_bool_option(key, raw_value);
+        match parsed {
+            Err(err) => Err(err),
+            Ok(value) => Ok(set_tls(cfg, cfg.prefer_tls, cfg.require_tls, value)),
+        }
+    } else {
+        Ok(cfg)
+    }
+}
+
+fn parse_uri_positive_option_int(key: String, value: String) -> Result[Int, PgError] {
+    let trimmed = string.trim(value);
+    if string_is_empty(trimmed) {
+        Err(uri_option_error(key, "must not be empty"))
+    } else {
+        match string.parse_int(trimmed) {
+            Err(_) => Err(uri_option_error(key, "must be an integer")),
+            Ok(parsed) => parse_uri_positive_option_int_value(key, parsed),
+        }
+    }
+}
+
+fn parse_uri_positive_option_int_value(key: String, parsed: Int) -> Result[Int, PgError] {
+    if parsed <= 0 {
+        Err(uri_option_error(key, "must be > 0"))
+    } else {
+        Ok(parsed)
+    }
+}
+
+fn parse_uri_bool_option(key: String, value: String) -> Result[Bool, PgError] {
+    let normalized = string.to_lower(string.trim(value));
+    if string_equals(normalized, "1")
+        || string_equals(normalized, "true")
+        || string_equals(normalized, "yes")
+        || string_equals(normalized, "on") {
+        Ok(true)
+    } else if string_equals(normalized, "0")
+        || string_equals(normalized, "false")
+        || string_equals(normalized, "no")
+        || string_equals(normalized, "off") {
+        Ok(false)
+    } else {
+        Err(uri_option_error(key, "must be a boolean (true/false/1/0/yes/no/on/off)"))
+    }
+}
+
+fn apply_uri_sslmode(cfg: PgConfig, raw_value: String) -> Result[PgConfig, PgError] {
+    let mode = string.to_lower(string.trim(raw_value));
+    if string_is_empty(mode) {
+        Err(uri_option_error("sslmode", "must not be empty"))
+    } else {
+        let flags = sslmode_flags_from_text(mode);
+        match flags {
+            None => Err(uri_option_error(
+                "sslmode",
+                "must be one of disable, allow, prefer, require, verify-ca, verify-full"
+            )),
+            Some(values) => Ok(set_tls(cfg, values.prefer_tls, values.require_tls, values.tls_verify_server)),
+        }
+    }
+}
+
+fn sslmode_flags_from_text(mode: String) -> Option[SslModeFlags] {
+    if string_equals(mode, "disable") {
+        Some(sslmode_flags(false, false, false))
+    } else if string_equals(mode, "allow") {
+        Some(sslmode_flags(false, false, false))
+    } else if string_equals(mode, "prefer") {
+        Some(sslmode_flags(true, false, false))
+    } else if string_equals(mode, "require") {
+        Some(sslmode_flags(true, true, false))
+    } else if string_equals(mode, "verify-ca")
+        || string_equals(mode, "verify_ca")
+        || string_equals(mode, "verify-full")
+        || string_equals(mode, "verify_full") {
+        Some(sslmode_flags(true, true, true))
+    } else {
+        None()
+    }
+}
+
+fn sslmode_flags(prefer_tls: Bool, require_tls: Bool, tls_verify_server: Bool) -> SslModeFlags {
+    SslModeFlags {
+        prefer_tls: prefer_tls,
+        require_tls: require_tls,
+        tls_verify_server: tls_verify_server,
+    }
+}
+
+fn uri_option_error(key: String, message: String) -> PgError {
+    config_error(string.format(
+        "conninfo URI option '{0}' {1}",
+        vec.append(vec.vec_of(key), vec.vec_of(message))
+    ))
+}
+
+fn env_var_error(key: String, message: String) -> PgError {
+    config_error(string.format(
+        "env var '{0}' {1}",
+        vec.append(vec.vec_of(key), vec.vec_of(message))
+    ))
+}
+
+fn u8_to_int(value: UInt8) -> Int {
+    let mut out = 0;
+    let mut remaining = value;
+    while remaining > 0u8 {
+        remaining = remaining - 1u8;
+        out = out + 1;
+    };
+    out
+}
+
+fn int_to_u8(value: Int) -> Option[UInt8] {
+    if value < 0 || value > 255 {
+        None()
+    } else {
+        let mut out: UInt8 = 0u8;
+        let mut remaining = value;
+        while remaining > 0 {
+            out = out + 1u8;
+            remaining = remaining - 1;
+        };
+        Some(out)
+    }
+}
+
+fn uri_percent_decode(value: String, field: String) -> Result[String, PgError] {
+    let raw = bytes.to_byte_values(bytes.from_string(value));
+    let mut out: Vec[UInt8] = vec.new_vec();
+    let mut i = 0;
+    let mut failed = false;
+
+    while i < raw.len && !failed {
+        let current: UInt8 = match vec.get(raw, i) {
+            Some(v) => v,
+            None => 0u8,
+        };
+        if current == 37u8 {
+            if i + 2 >= raw.len {
+                failed = true;
+            } else {
+                let hi_raw: UInt8 = match vec.get(raw, i + 1) {
+                    Some(v) => v,
+                    None => 0u8,
+                };
+                let lo_raw: UInt8 = match vec.get(raw, i + 2) {
+                    Some(v) => v,
+                    None => 0u8,
+                };
+                let hi = hex_nibble_from_ascii(u8_to_int(hi_raw));
+                let lo = hex_nibble_from_ascii(u8_to_int(lo_raw));
+                if hi < 0 || lo < 0 {
+                    failed = true;
+                } else {
+                    let decoded = hi * 16 + lo;
+                    let decoded_u8 = int_to_u8(decoded);
+                    let decoded_ok = match decoded_u8 {
+                        Some(_) => true,
+                        None => false,
+                    };
+                    if decoded_ok {
+                        let byte = match decoded_u8 {
+                            Some(v) => v,
+                            None => 0u8,
+                        };
+                        out = vec.push(out, byte);
+                        i = i + 3;
+                    } else {
+                        failed = true;
+                    };
+                };
+            }
+        } else {
+            out = vec.push(out, current);
+            i = i + 1;
+        };
+    };
+
+    if failed {
+        Err(config_error(string.format(
+            "conninfo URI {0} has invalid percent-encoding",
+            vec.vec_of(field)
+        )))
+    } else {
+        match bytes.from_byte_values(out) {
+            Err(_) => Err(config_error(string.format(
+                "conninfo URI {0} has invalid UTF-8",
+                vec.vec_of(field)
+            ))),
+            Ok(data) => Ok(bytes.to_string_lossy(data)),
+        }
+    }
+}
+
+fn hex_nibble_from_ascii(value: Int) -> Int {
+    if value >= 48 && value <= 57 {
+        value - 48
+    } else if value >= 65 && value <= 70 {
+        value - 55
+    } else if value >= 97 && value <= 102 {
+        value - 87
+    } else {
+        -1
+    }
+}
+
+fn parse_bool_flag(text: String) -> Bool {
+    let low = string.to_lower(string.trim(text));
+    string_equals(low, "1") ||
+    string_equals(low, "true") ||
+    string_equals(low, "yes") ||
+    string_equals(low, "on")
+}
+
+fn apply_kv(cfg: PgConfig, parts: Vec[String]) -> PgConfig {
+    let key = match vec.get(parts, 0) {
+        Some(v) => string.to_lower(string.trim(v)),
+        None => "",
+    };
+    let value = match vec.get(parts, 1) {
+        Some(v) => string.trim(v),
+        None => "",
+    };
+
+    if string_equals(key, "host") {
+        set_host_port(cfg, value, cfg.port)
+    } else if string_equals(key, "port") {
+        match string.parse_int(value) {
+            Ok(port) => set_host_port(cfg, cfg.host, port),
+            Err(_) => cfg,
+        }
+    } else if string_equals(key, "user") {
+        with_auth(cfg, value, cfg.password, cfg.database)
+    } else if string_equals(key, "password") {
+        with_auth(cfg, cfg.user, value, cfg.database)
+    } else if string_equals(key, "dbname") || string_equals(key, "database") {
+        with_auth(cfg, cfg.user, cfg.password, value)
+    } else if string_equals(key, "application_name") {
+        set_config_application_name(cfg, value)
+    } else if string_equals(key, "connect_timeout_ms") {
+        match string.parse_int(value) {
+            Ok(v) => set_timeouts(cfg, v, cfg.io_timeout_ms),
+            Err(_) => cfg,
+        }
+    } else if string_equals(key, "io_timeout_ms") {
+        match string.parse_int(value) {
+            Ok(v) => set_timeouts(cfg, cfg.connect_timeout_ms, v),
+            Err(_) => cfg,
+        }
+    } else if string_equals(key, "prefer_tls") {
+        set_tls(cfg, parse_bool_flag(value), cfg.require_tls, cfg.tls_verify_server)
+    } else if string_equals(key, "require_tls") {
+        set_tls(cfg, cfg.prefer_tls, parse_bool_flag(value), cfg.tls_verify_server)
+    } else if string_equals(key, "tls_verify_server") {
+        set_tls(cfg, cfg.prefer_tls, cfg.require_tls, parse_bool_flag(value))
+    } else {
+        cfg
+    }
+}
+
+fn string_is_empty(value: String) -> Bool {
+    string.len(value) == 0
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}

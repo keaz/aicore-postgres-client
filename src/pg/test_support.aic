@@ -1,0 +1,90 @@
+module pg.test_support;
+
+import std.io;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn panic_connect_error(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    must_connect_cfg(cfg)
+}
+
+fn panic_query_error(err: PgError, cfg: PgConfig) -> PgQueryOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: must_connect_cfg(cfg),
+        result: empty_result(),
+    }
+}
+
+fn panic_typed_query_error(err: PgError, cfg: PgConfig) -> PgTypedQueryOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    PgTypedQueryOutcome {
+        client: must_connect_cfg(cfg),
+        result: empty_typed_result(),
+    }
+}
+
+fn panic_prepare_error(err: PgError, statement_name: String, cfg: PgConfig) -> PgPrepareOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    PgPrepareOutcome {
+        client: must_connect_cfg(cfg),
+        statement: empty_prepared_statement(statement_name),
+    }
+}
+
+fn panic_client_error(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    must_connect_cfg(cfg)
+}
+
+pub fn must_connect_cfg(cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect_error(err, cfg),
+    }
+}
+
+pub fn must_query_cfg(client: PgClient, sql: String, cfg: PgConfig) -> PgQueryOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match simple_query(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query_error(err, cfg),
+    }
+}
+
+pub fn must_query_typed_cfg(client: PgClient, sql: String, cfg: PgConfig) -> PgTypedQueryOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match simple_query_typed(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_typed_query_error(err, cfg),
+    }
+}
+
+pub fn must_prepare_cfg(client: PgClient, statement_name: String, sql: String, cfg: PgConfig) -> PgPrepareOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match prepare(client, statement_name, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_prepare_error(err, statement_name, cfg),
+    }
+}
+
+pub fn must_client_cfg(raw: Result[PgClient, PgError], cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match raw {
+        Ok(client) => client,
+        Err(err) => panic_client_error(err, cfg),
+    }
+}
+
+pub fn must_execute_prepared_cfg(client: PgClient, statement_name: String, params: Vec[Option[String]], cfg: PgConfig) -> PgQueryOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match execute_prepared(client, statement_name, params) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query_error(err, cfg),
+    }
+}
+
+pub fn must_execute_prepared_typed_cfg(client: PgClient, statement_name: String, params: Vec[PgParam], cfg: PgConfig) -> PgQueryOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match execute_prepared_typed(client, statement_name, params) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query_error(err, cfg),
+    }
+}

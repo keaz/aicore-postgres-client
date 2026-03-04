@@ -1,0 +1,432 @@
+module pg.tests.unit.ptype_018;
+
+import std.bytes;
+import std.string;
+import std.vec;
+import pg.types;
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn none_text() -> Option[String] {
+    let out: Option[String] = None();
+    out
+}
+
+fn none_int() -> Option[Int] {
+    let out: Option[Int] = None();
+    out
+}
+
+fn none_bool() -> Option[Bool] {
+    let out: Option[Bool] = None();
+    out
+}
+
+fn none_float() -> Option[Float] {
+    let out: Option[Float] = None();
+    out
+}
+
+fn some_float(value: Float) -> Option[Float] {
+    Some(value)
+}
+
+fn none_bytes() -> Option[Bytes] {
+    let out: Option[Bytes] = None();
+    out
+}
+
+fn option_string_is(value: Option[String], expected: String) -> Bool {
+    match value {
+        Some(v) => string_equals(v, expected),
+        None => false,
+    }
+}
+
+fn option_int_is(value: Option[Int], expected: Int) -> Bool {
+    match value {
+        Some(v) => v == expected,
+        None => false,
+    }
+}
+
+fn option_bool_is(value: Option[Bool], expected: Bool) -> Bool {
+    match value {
+        Some(v) => v == expected,
+        None => false,
+    }
+}
+
+fn option_float_contains(value: Option[Float], expected_fragment: String) -> Bool {
+    match value {
+        Some(v) => string.contains(string.float_to_string(v), expected_fragment),
+        None => false,
+    }
+}
+
+fn option_bytes_text_is(value: Option[Bytes], expected: String) -> Bool {
+    match value {
+        Some(v) => string_equals(bytes.to_string_lossy(v), expected),
+        None => false,
+    }
+}
+
+fn sample_bool_array_values() -> Vec[Option[Bool]] {
+    vec.append(
+        vec.append(vec.vec_of(Some(true)), vec.vec_of(none_bool())),
+        vec.vec_of(Some(false))
+    )
+}
+
+fn sample_int2_array_values() -> Vec[Option[Int]] {
+    vec.append(
+        vec.append(vec.vec_of(Some(7)), vec.vec_of(none_int())),
+        vec.vec_of(Some(-2))
+    )
+}
+
+fn sample_int8_array_values() -> Vec[Option[Int]] {
+    vec.append(
+        vec.append(vec.vec_of(Some(9001)), vec.vec_of(none_int())),
+        vec.vec_of(Some(-123456))
+    )
+}
+
+fn sample_float4_array_values() -> Vec[Option[Float]] {
+    vec.append(
+        vec.append(vec.vec_of(some_float(1.25)), vec.vec_of(none_float())),
+        vec.vec_of(some_float(-2.5))
+    )
+}
+
+fn sample_float8_array_values() -> Vec[Option[Float]] {
+    vec.append(
+        vec.append(vec.vec_of(some_float(123.5)), vec.vec_of(none_float())),
+        vec.vec_of(some_float(-0.25))
+    )
+}
+
+fn sample_numeric_array_values() -> Vec[Option[String]] {
+    vec.append(
+        vec.append(vec.vec_of(Some("123.45")), vec.vec_of(none_text())),
+        vec.vec_of(Some("-0.5"))
+    )
+}
+
+fn sample_bytea_array_values() -> Vec[Option[Bytes]] {
+    vec.append(
+        vec.append(vec.vec_of(Some(bytes.from_string("aa"))), vec.vec_of(none_bytes())),
+        vec.vec_of(Some(bytes.from_string("bb")))
+    )
+}
+
+fn sample_date_array_values() -> Vec[Option[String]] {
+    vec.append(
+        vec.append(vec.vec_of(Some("2026-01-02")), vec.vec_of(none_text())),
+        vec.vec_of(Some("2026-12-31"))
+    )
+}
+
+fn sample_timestamptz_array_values() -> Vec[Option[String]] {
+    vec.append(
+        vec.append(vec.vec_of(Some("2026-01-02 03:04:05+00")), vec.vec_of(none_text())),
+        vec.vec_of(Some("2026-12-31 23:59:59+00"))
+    )
+}
+
+fn sample_inet_array_values() -> Vec[Option[String]] {
+    vec.append(
+        vec.append(vec.vec_of(Some("10.0.0.1/32")), vec.vec_of(none_text())),
+        vec.vec_of(Some("192.168.1.0/24"))
+    )
+}
+
+fn sample_text_array_2d_values() -> Vec[Vec[Option[String]]] {
+    let row1 = vec.append(vec.vec_of(Some("r1c1")), vec.vec_of(none_text()));
+    let row2 = vec.append(vec.vec_of(Some("r2c1")), vec.vec_of(Some("r2,c2")));
+    vec.append(vec.vec_of(row1), vec.vec_of(row2))
+}
+
+fn sample_int_array_2d_values() -> Vec[Vec[Option[Int]]] {
+    let row1 = vec.append(vec.vec_of(Some(1)), vec.vec_of(none_int()));
+    let row2 = vec.append(vec.vec_of(Some(2)), vec.vec_of(Some(3)));
+    vec.append(vec.vec_of(row1), vec.vec_of(row2))
+}
+
+fn column_for_type(name: String, type_oid: Int) -> PgColumn {
+    PgColumn {
+        name: name,
+        table_oid: 0,
+        attr_number: 0,
+        type_oid: type_oid,
+        type_size: -1,
+        type_modifier: -1,
+        format_code: pg_format_text(),
+    }
+}
+
+fn first_typed_row(result: PgTypedResult) -> PgTypedRow {
+    match typed_result_row_at(result, 0) {
+        Ok(v) => v,
+        Err(_) => empty_typed_row(),
+    }
+}
+
+#[test]
+fn test_ptype_018_array_typed_bind_oids_and_literals_with_nulls() -> () {
+    let params = vec.append(
+        vec.append(
+            vec.append(
+                vec.append(
+                    vec.append(
+                        vec.append(
+                            vec.append(
+                                vec.append(
+                                    vec.append(
+                                        vec.append(
+                                            vec.append(vec.vec_of(ParamBoolArray(sample_bool_array_values())), vec.vec_of(ParamInt2Array(sample_int2_array_values()))),
+                                            vec.vec_of(ParamInt8Array(sample_int8_array_values()))
+                                        ),
+                                        vec.vec_of(ParamFloat4Array(sample_float4_array_values()))
+                                    ),
+                                    vec.vec_of(ParamFloat8Array(sample_float8_array_values()))
+                                ),
+                                vec.vec_of(ParamNumericArray(sample_numeric_array_values()))
+                            ),
+                            vec.vec_of(ParamByteaArray(sample_bytea_array_values()))
+                        ),
+                        vec.vec_of(ParamDateArray(sample_date_array_values()))
+                    ),
+                    vec.vec_of(ParamTimestamptzArray(sample_timestamptz_array_values()))
+                ),
+                vec.vec_of(ParamInetArray(sample_inet_array_values()))
+            ),
+            vec.vec_of(ParamTextArray2D(sample_text_array_2d_values()))
+        ),
+        vec.vec_of(ParamIntArray2D(sample_int_array_2d_values()))
+    );
+
+    let oids = param_type_oids_for_params(params);
+    assert(oids.len == 12);
+    assert(match vec.get(oids, 0) { Some(v) => v, None => 0 } == pg_oid_bool_array());
+    assert(match vec.get(oids, 1) { Some(v) => v, None => 0 } == pg_oid_int2_array());
+    assert(match vec.get(oids, 2) { Some(v) => v, None => 0 } == pg_oid_int8_array());
+    assert(match vec.get(oids, 3) { Some(v) => v, None => 0 } == pg_oid_float4_array());
+    assert(match vec.get(oids, 4) { Some(v) => v, None => 0 } == pg_oid_float8_array());
+    assert(match vec.get(oids, 5) { Some(v) => v, None => 0 } == pg_oid_numeric_array());
+    assert(match vec.get(oids, 6) { Some(v) => v, None => 0 } == pg_oid_bytea_array());
+    assert(match vec.get(oids, 7) { Some(v) => v, None => 0 } == pg_oid_date_array());
+    assert(match vec.get(oids, 8) { Some(v) => v, None => 0 } == pg_oid_timestamptz_array());
+    assert(match vec.get(oids, 9) { Some(v) => v, None => 0 } == pg_oid_inet_array());
+    assert(match vec.get(oids, 10) { Some(v) => v, None => 0 } == pg_oid_text_array());
+    assert(match vec.get(oids, 11) { Some(v) => v, None => 0 } == pg_oid_int4_array());
+
+    assert(match param_to_text(ParamBoolArray(sample_bool_array_values())) {
+        Some(v) => string_equals(v, "{true,NULL,false}"),
+        None => false,
+    });
+    assert(match param_to_text(ParamInt2Array(sample_int2_array_values())) {
+        Some(v) => string_equals(v, "{7,NULL,-2}"),
+        None => false,
+    });
+    assert(match param_to_text(ParamInt8Array(sample_int8_array_values())) {
+        Some(v) => string_equals(v, "{9001,NULL,-123456}"),
+        None => false,
+    });
+
+    let float4_text = match param_to_text(ParamFloat4Array(sample_float4_array_values())) {
+        Some(v) => v,
+        None => "",
+    };
+    assert(string.contains(float4_text, "1.25") && string.contains(float4_text, "NULL") && string.contains(float4_text, "-2.5"));
+
+    let float8_text = match param_to_text(ParamFloat8Array(sample_float8_array_values())) {
+        Some(v) => v,
+        None => "",
+    };
+    assert(string.contains(float8_text, "123.5") && string.contains(float8_text, "NULL") && string.contains(float8_text, "-0.25"));
+
+    assert(match param_to_text(ParamNumericArray(sample_numeric_array_values())) {
+        Some(v) => string_equals(v, "{\"123.45\",NULL,\"-0.5\"}"),
+        None => false,
+    });
+    assert(match param_to_text(ParamByteaArray(sample_bytea_array_values())) {
+        Some(v) => string_equals(v, "{\"aa\",NULL,\"bb\"}"),
+        None => false,
+    });
+    assert(match param_to_text(ParamDateArray(sample_date_array_values())) {
+        Some(v) => string_equals(v, "{\"2026-01-02\",NULL,\"2026-12-31\"}"),
+        None => false,
+    });
+    assert(match param_to_text(ParamTimestamptzArray(sample_timestamptz_array_values())) {
+        Some(v) => string_equals(v, "{\"2026-01-02 03:04:05+00\",NULL,\"2026-12-31 23:59:59+00\"}"),
+        None => false,
+    });
+    assert(match param_to_text(ParamInetArray(sample_inet_array_values())) {
+        Some(v) => string_equals(v, "{\"10.0.0.1/32\",NULL,\"192.168.1.0/24\"}"),
+        None => false,
+    });
+    assert(match param_to_text(ParamTextArray2D(sample_text_array_2d_values())) {
+        Some(v) => string_equals(v, "{{\"r1c1\",NULL},{\"r2c1\",\"r2,c2\"}}"),
+        None => false,
+    });
+    assert(match param_to_text(ParamIntArray2D(sample_int_array_2d_values())) {
+        Some(v) => string_equals(v, "{{1,NULL},{2,3}}"),
+        None => false,
+    });
+}
+
+#[test]
+fn test_ptype_018_array_decode_1d_2d_with_null_elements() -> () {
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type("bool_arr", pg_oid_bool_array()));
+    cols = vec.push(cols, column_for_type("int2_arr", pg_oid_int2_array()));
+    cols = vec.push(cols, column_for_type("int8_arr", pg_oid_int8_array()));
+    cols = vec.push(cols, column_for_type("float4_arr", pg_oid_float4_array()));
+    cols = vec.push(cols, column_for_type("float8_arr", pg_oid_float8_array()));
+    cols = vec.push(cols, column_for_type("numeric_arr", pg_oid_numeric_array()));
+    cols = vec.push(cols, column_for_type("bytea_arr", pg_oid_bytea_array()));
+    cols = vec.push(cols, column_for_type("date_arr", pg_oid_date_array()));
+    cols = vec.push(cols, column_for_type("tstz_arr", pg_oid_timestamptz_array()));
+    cols = vec.push(cols, column_for_type("inet_arr", pg_oid_inet_array()));
+    cols = vec.push(cols, column_for_type("text_2d", pg_oid_text_array()));
+    cols = vec.push(cols, column_for_type("int_2d", pg_oid_int4_array()));
+
+    let mut row_values: Vec[Option[String]] = vec.new_vec();
+    row_values = vec.push(row_values, Some("{true,NULL,false}"));
+    row_values = vec.push(row_values, Some("{7,NULL,-2}"));
+    row_values = vec.push(row_values, Some("{9001,NULL,-123456}"));
+    row_values = vec.push(row_values, Some("{1.25,NULL,-2.5}"));
+    row_values = vec.push(row_values, Some("{123.5,NULL,-0.25}"));
+    row_values = vec.push(row_values, Some("{\"123.45\",NULL,\"-0.5\"}"));
+    row_values = vec.push(row_values, Some("{\"\\\\x6161\",NULL,\"\\\\x6262\"}"));
+    row_values = vec.push(row_values, Some("{\"2026-01-02\",NULL,\"2026-12-31\"}"));
+    row_values = vec.push(row_values, Some("{\"2026-01-02 03:04:05+00\",NULL,\"2026-12-31 23:59:59+00\"}"));
+    row_values = vec.push(row_values, Some("{\"10.0.0.1/32\",NULL,\"192.168.1.0/24\"}"));
+    row_values = vec.push(row_values, Some("{{\"r1c1\",NULL},{\"r2c1\",\"r2,c2\"}}"));
+    row_values = vec.push(row_values, Some("{{1,NULL},{2,3}}"));
+
+    let typed = result_to_typed(PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: vec.vec_of(PgRow { values: row_values }),
+    });
+    let row = first_typed_row(typed);
+
+    if match typed_row_get_bool_array(row, 0) {
+        Ok(v) => v.len == 3
+            && option_bool_is(match vec.get(v, 0) { Some(x) => x, None => none_bool() }, true)
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && option_bool_is(match vec.get(v, 2) { Some(x) => x, None => none_bool() }, false),
+        Err(_) => false,
+    } { () } else { panic("ptype-018 unit typed decode bool[] mismatch"); };
+
+    if match typed_row_get_int2_array(row, 1) {
+        Ok(v) => v.len == 3
+            && option_int_is(match vec.get(v, 0) { Some(x) => x, None => none_int() }, 7)
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && option_int_is(match vec.get(v, 2) { Some(x) => x, None => none_int() }, -2),
+        Err(_) => false,
+    } { () } else { panic("ptype-018 unit typed decode int2[] mismatch"); };
+
+    if match typed_row_get_int8_array(row, 2) {
+        Ok(v) => v.len == 3
+            && option_int_is(match vec.get(v, 0) { Some(x) => x, None => none_int() }, 9001)
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && option_int_is(match vec.get(v, 2) { Some(x) => x, None => none_int() }, -123456),
+        Err(_) => false,
+    } { () } else { panic("ptype-018 unit typed decode int8[] mismatch"); };
+
+    if match typed_row_get_float4_array(row, 3) {
+        Ok(v) => v.len == 3
+            && option_float_contains(match vec.get(v, 0) { Some(x) => x, None => none_float() }, "1.25")
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && option_float_contains(match vec.get(v, 2) { Some(x) => x, None => none_float() }, "-2.5"),
+        Err(_) => false,
+    } { () } else { panic("ptype-018 unit typed decode float4[] mismatch"); };
+
+    if match typed_row_get_float8_array(row, 4) {
+        Ok(v) => v.len == 3
+            && option_float_contains(match vec.get(v, 0) { Some(x) => x, None => none_float() }, "123.5")
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && option_float_contains(match vec.get(v, 2) { Some(x) => x, None => none_float() }, "-0.25"),
+        Err(_) => false,
+    } { () } else { panic("ptype-018 unit typed decode float8[] mismatch"); };
+
+    if match typed_row_get_numeric_array(row, 5) {
+        Ok(v) => v.len == 3
+            && option_string_is(match vec.get(v, 0) { Some(x) => x, None => none_text() }, "123.45")
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && option_string_is(match vec.get(v, 2) { Some(x) => x, None => none_text() }, "-0.5"),
+        Err(_) => false,
+    } { () } else { panic("ptype-018 unit typed decode numeric[] mismatch"); };
+
+    if match typed_row_get_bytea_array(row, 6) {
+        Ok(v) => v.len == 3
+            && option_bytes_text_is(match vec.get(v, 0) { Some(x) => x, None => none_bytes() }, "aa")
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && option_bytes_text_is(match vec.get(v, 2) { Some(x) => x, None => none_bytes() }, "bb"),
+        Err(_) => false,
+    } { () } else { panic("ptype-018 unit typed decode bytea[] mismatch"); };
+
+    if match typed_row_get_date_array(row, 7) {
+        Ok(v) => v.len == 3
+            && option_string_is(match vec.get(v, 0) { Some(x) => x, None => none_text() }, "2026-01-02")
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && option_string_is(match vec.get(v, 2) { Some(x) => x, None => none_text() }, "2026-12-31"),
+        Err(_) => false,
+    } { () } else { panic("ptype-018 unit typed decode date[] mismatch"); };
+
+    if match typed_row_get_timestamptz_array(row, 8) {
+        Ok(v) => v.len == 3
+            && match vec.get(v, 0) { Some(x) => match x { Some(text) => string.contains(text, "2026-01-02"), _ => false }, None => false }
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && match vec.get(v, 2) { Some(x) => match x { Some(text) => string.contains(text, "2026-12-31"), _ => false }, None => false },
+        Err(_) => false,
+    } { () } else { panic("ptype-018 unit typed decode timestamptz[] mismatch"); };
+
+    if match typed_row_get_inet_array(row, 9) {
+        Ok(v) => v.len == 3
+            && option_string_is(match vec.get(v, 0) { Some(x) => x, None => none_text() }, "10.0.0.1/32")
+            && match vec.get(v, 1) { Some(x) => match x { None => true, _ => false }, None => false }
+            && option_string_is(match vec.get(v, 2) { Some(x) => x, None => none_text() }, "192.168.1.0/24"),
+        Err(_) => false,
+    } { () } else { panic("ptype-018 unit typed decode inet[] mismatch"); };
+
+    if match typed_row_get_text_array2d(row, 10) {
+        Ok(v) => v.len == 2
+            && match vec.get(v, 0) {
+                Some(r0) => r0.len == 2
+                    && option_string_is(match vec.get(r0, 0) { Some(x) => x, None => none_text() }, "r1c1")
+                    && match vec.get(r0, 1) { Some(x) => match x { None => true, _ => false }, None => false },
+                None => false,
+            }
+            && match vec.get(v, 1) {
+                Some(r1) => r1.len == 2
+                    && option_string_is(match vec.get(r1, 0) { Some(x) => x, None => none_text() }, "r2c1")
+                    && option_string_is(match vec.get(r1, 1) { Some(x) => x, None => none_text() }, "r2,c2"),
+                None => false,
+            },
+        Err(_) => false,
+    } { () } else { panic("ptype-018 unit typed decode text[][] mismatch"); };
+
+    if match typed_row_get_int_array2d(row, 11) {
+        Ok(v) => v.len == 2
+            && match vec.get(v, 0) {
+                Some(r0) => r0.len == 2
+                    && option_int_is(match vec.get(r0, 0) { Some(x) => x, None => none_int() }, 1)
+                    && match vec.get(r0, 1) { Some(x) => match x { None => true, _ => false }, None => false },
+                None => false,
+            }
+            && match vec.get(v, 1) {
+                Some(r1) => r1.len == 2
+                    && option_int_is(match vec.get(r1, 0) { Some(x) => x, None => none_int() }, 2)
+                    && option_int_is(match vec.get(r1, 1) { Some(x) => x, None => none_int() }, 3),
+                None => false,
+            },
+        Err(_) => false,
+    } { () } else { panic("ptype-018 unit typed decode int4[][] mismatch"); };
+}

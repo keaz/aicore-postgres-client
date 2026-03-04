@@ -1,0 +1,198 @@
+module pg.tests.unit.pobs_001;
+
+import std.bytes;
+import std.string;
+import std.vec;
+import pg.codec;
+import pg.errors;
+
+fn expect_ok_bool[T, E](raw: Result[T, E]) -> Bool {
+    match raw {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn expect_ok_value[T](raw: Result[T, PgError], fallback: T) -> T {
+    match raw {
+        Ok(value) => value,
+        Err(_) => fallback,
+    }
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn u8_from_int(value: Int) -> UInt8 {
+    if value <= 0 {
+        0u8
+    } else {
+        let mut out: UInt8 = 0u8;
+        let mut remaining = value;
+        while remaining > 0 && out < 255u8 {
+            out = out + 1u8;
+            remaining = remaining - 1;
+        };
+        out
+    }
+}
+
+fn bytes_from_values_or_empty(raw: Vec[UInt8]) -> Bytes {
+    match bytes.from_byte_values(raw) {
+        Ok(value) => value,
+        Err(_) => bytes.empty(),
+    }
+}
+
+fn join_bytes(parts: Vec[Bytes]) -> Bytes {
+    let mut raw: Vec[UInt8] = vec.new_vec();
+    let mut i = 0;
+    while i < parts.len {
+        let part = match vec.get(parts, i) {
+            Some(value) => value,
+            None => bytes.empty(),
+        };
+        raw = vec.append(raw, bytes.to_byte_values(part));
+        i = i + 1;
+    };
+    bytes_from_values_or_empty(raw)
+}
+
+fn error_field(code: Int, value: String) -> Bytes {
+    let mut raw = vec.append(vec.vec_of(u8_from_int(code)), bytes.to_byte_values(bytes.from_string(value)));
+    raw = vec.push(raw, 0u8);
+    bytes_from_values_or_empty(raw)
+}
+
+fn build_error_payload(fields: Vec[Bytes]) -> Bytes {
+    let mut raw = bytes.to_byte_values(join_bytes(fields));
+    raw = vec.push(raw, 0u8);
+    bytes_from_values_or_empty(raw)
+}
+
+#[test]
+fn test_pobs_001_parse_server_error_maps_diagnostics_fields() -> () {
+    let mut fields: Vec[Bytes] = vec.new_vec();
+    fields = vec.push(fields, error_field(83, "ERREUR"));
+    fields = vec.push(fields, error_field(86, "ERROR"));
+    fields = vec.push(fields, error_field(67, "23505"));
+    fields = vec.push(fields, error_field(77, "duplicate key value violates unique constraint"));
+    fields = vec.push(fields, error_field(68, "Key (email)=(dev@example.com) already exists."));
+    fields = vec.push(fields, error_field(72, "Use ON CONFLICT DO NOTHING to tolerate duplicates."));
+    fields = vec.push(fields, error_field(80, "42"));
+    fields = vec.push(fields, error_field(112, "15"));
+    fields = vec.push(fields, error_field(113, "INSERT INTO users(email) VALUES(param_email)"));
+    fields = vec.push(fields, error_field(87, "while inserting index tuple"));
+    fields = vec.push(fields, error_field(115, "public"));
+    fields = vec.push(fields, error_field(116, "users"));
+    fields = vec.push(fields, error_field(99, "email"));
+    fields = vec.push(fields, error_field(100, "text"));
+    fields = vec.push(fields, error_field(110, "users_email_key"));
+    fields = vec.push(fields, error_field(70, "nbtinsert.c"));
+    fields = vec.push(fields, error_field(76, "406"));
+    fields = vec.push(fields, error_field(82, "_bt_check_unique"));
+
+    let parsed = parse_server_error(build_error_payload(fields));
+    assert(expect_ok_bool(parsed));
+
+    let server = expect_ok_value(parsed, empty_server_error());
+    assert(string_equals(server.severity, "ERROR"));
+    assert(string_equals(server.severity_localized, "ERREUR"));
+    assert(string_equals(server.code, "23505"));
+    assert(string_equals(server.message, "duplicate key value violates unique constraint"));
+    assert(string_equals(server.detail, "Key (email)=(dev@example.com) already exists."));
+    assert(string_equals(server.hint, "Use ON CONFLICT DO NOTHING to tolerate duplicates."));
+    assert(string_equals(server.position, "42"));
+    assert(string_equals(server.internal_position, "15"));
+    assert(string_equals(server.internal_query, "INSERT INTO users(email) VALUES(param_email)"));
+    assert(string_equals(server.where_context, "while inserting index tuple"));
+    assert(string_equals(server.schema, "public"));
+    assert(string_equals(server.table, "users"));
+    assert(string_equals(server.column, "email"));
+    assert(string_equals(server.datatype, "text"));
+    assert(string_equals(server.constraint, "users_email_key"));
+    assert(string_equals(server.file, "nbtinsert.c"));
+    assert(string_equals(server.source_line, "406"));
+    assert(string_equals(server.routine, "_bt_check_unique"));
+}
+
+#[test]
+fn test_pobs_001_parse_server_error_keeps_backcompat_and_ignores_unknown_fields() -> () {
+    let mut fields: Vec[Bytes] = vec.new_vec();
+    fields = vec.push(fields, error_field(83, "FATAL"));
+    fields = vec.push(fields, error_field(67, "57P01"));
+    fields = vec.push(fields, error_field(77, "terminating connection due to administrator command"));
+    fields = vec.push(fields, error_field(68, "system is shutting down"));
+    fields = vec.push(fields, error_field(72, "Reconnect after PostgreSQL startup."));
+    fields = vec.push(fields, error_field(88, "ignored-value"));
+
+    let parsed = parse_server_error(build_error_payload(fields));
+    assert(expect_ok_bool(parsed));
+
+    let server = expect_ok_value(parsed, empty_server_error());
+    assert(string_equals(server.severity, "FATAL"));
+    assert(string_equals(server.severity_localized, "FATAL"));
+    assert(string_equals(server.code, "57P01"));
+    assert(string_equals(server.message, "terminating connection due to administrator command"));
+    assert(string_equals(server.detail, "system is shutting down"));
+    assert(string_equals(server.hint, "Reconnect after PostgreSQL startup."));
+
+    assert(string_equals(server.position, ""));
+    assert(string_equals(server.internal_position, ""));
+    assert(string_equals(server.internal_query, ""));
+    assert(string_equals(server.where_context, ""));
+    assert(string_equals(server.schema, ""));
+    assert(string_equals(server.table, ""));
+    assert(string_equals(server.column, ""));
+    assert(string_equals(server.datatype, ""));
+    assert(string_equals(server.constraint, ""));
+    assert(string_equals(server.file, ""));
+    assert(string_equals(server.source_line, ""));
+    assert(string_equals(server.routine, ""));
+}
+
+#[test]
+fn test_pobs_001_server_error_helper_constructors_keep_defaults() -> () {
+    let empty = empty_server_error();
+    assert(string_equals(empty.severity, ""));
+    assert(string_equals(empty.severity_localized, ""));
+    assert(string_equals(empty.code, ""));
+    assert(string_equals(empty.message, ""));
+    assert(string_equals(empty.detail, ""));
+    assert(string_equals(empty.hint, ""));
+    assert(string_equals(empty.position, ""));
+    assert(string_equals(empty.internal_position, ""));
+    assert(string_equals(empty.internal_query, ""));
+    assert(string_equals(empty.where_context, ""));
+    assert(string_equals(empty.schema, ""));
+    assert(string_equals(empty.table, ""));
+    assert(string_equals(empty.column, ""));
+    assert(string_equals(empty.datatype, ""));
+    assert(string_equals(empty.constraint, ""));
+    assert(string_equals(empty.file, ""));
+    assert(string_equals(empty.source_line, ""));
+    assert(string_equals(empty.routine, ""));
+
+    let wrapped = server_error_with_message("boom");
+    let is_expected = match wrapped {
+        Server(server) => string_equals(server.severity, "ERROR")
+            && string_equals(server.severity_localized, "ERROR")
+            && string_equals(server.message, "boom")
+            && string_equals(server.position, "")
+            && string_equals(server.internal_position, "")
+            && string_equals(server.internal_query, "")
+            && string_equals(server.where_context, "")
+            && string_equals(server.schema, "")
+            && string_equals(server.table, "")
+            && string_equals(server.column, "")
+            && string_equals(server.datatype, "")
+            && string_equals(server.constraint, "")
+            && string_equals(server.file, "")
+            && string_equals(server.source_line, "")
+            && string_equals(server.routine, ""),
+        _ => false,
+    };
+
+    assert(is_expected);
+}

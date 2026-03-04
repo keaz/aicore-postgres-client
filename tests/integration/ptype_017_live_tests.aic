@@ -1,0 +1,81 @@
+module pg.tests.integration.ptype_017_live;
+
+import std.io;
+import std.string;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_typed(err: PgError, fallback: PgClient) -> PgTypedQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgTypedQueryOutcome {
+        client: fallback,
+        result: empty_typed_result(),
+    }
+}
+
+fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_execute_typed(client: PgClient, sql: String) -> PgTypedQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute_typed(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_typed(err, client),
+    }
+}
+
+#[test]
+fn test_live_ptype_017_extended_scalar_oid_families_decode_in_typed_results() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+
+    let sql = "SELECT 32767::int2, 9001::int8, 3.25::float4, 'hello'::varchar, 'X'::bpchar, 'pg_type'::name, 42::oid, 'pg_catalog.pg_type'::regclass, 'int4'::regtype, 'now()'::regprocedure, 'pg_catalog'::regnamespace, 'aic'::regrole";
+    let typed = must_execute_typed(client, sql);
+    client = typed.client;
+
+    let row = match typed_result_row_at(typed.result, 0) {
+        Ok(v) => v,
+        Err(_) => empty_typed_row(),
+    };
+
+    if match typed_row_get_int(row, 0) { Ok(v) => v == 32767, Err(_) => false } { () } else { panic("ptype-017 int2 decode mismatch"); };
+    if match typed_row_get_int(row, 1) { Ok(v) => v == 9001, Err(_) => false } { () } else { panic("ptype-017 int8 decode mismatch"); };
+    if match typed_row_get_float(row, 2) { Ok(v) => string.contains(string.float_to_string(v), "3.25"), Err(_) => false } { () } else { panic("ptype-017 float4 decode mismatch"); };
+    if match typed_row_get_text(row, 3) { Ok(v) => string.len(v) == 5, Err(_) => false } { () } else { panic("ptype-017 varchar decode mismatch"); };
+    if match typed_row_get_text(row, 4) { Ok(v) => string.contains(v, "X"), Err(_) => false } { () } else { panic("ptype-017 bpchar decode mismatch"); };
+    if match typed_row_get_text(row, 5) { Ok(v) => string.contains(v, "pg_type"), Err(_) => false } { () } else { panic("ptype-017 name decode mismatch"); };
+    if match typed_row_get_int(row, 6) { Ok(v) => v == 42, Err(_) => false } { () } else { panic("ptype-017 oid decode mismatch"); };
+    if match typed_row_get_text(row, 7) { Ok(v) => string.contains(v, "pg_type"), Err(_) => false } { () } else { panic("ptype-017 regclass decode mismatch"); };
+    if match typed_row_get_text(row, 8) { Ok(v) => string.len(v) > 0, Err(_) => false } { () } else { panic("ptype-017 regtype decode mismatch"); };
+    if match typed_row_get_text(row, 9) { Ok(v) => string.contains(v, "now"), Err(_) => false } { () } else { panic("ptype-017 regprocedure decode mismatch"); };
+    if match typed_row_get_text(row, 10) { Ok(v) => string.contains(v, "pg_catalog"), Err(_) => false } { () } else { panic("ptype-017 regnamespace decode mismatch"); };
+    if match typed_row_get_text(row, 11) { Ok(v) => string.contains(v, "aic"), Err(_) => false } { () } else { panic("ptype-017 regrole decode mismatch"); };
+
+    client = match close(client) {
+        Ok(next) => next,
+        Err(err) => panic_client(err, client),
+    };
+    let _closed_ok = client.closed;
+}

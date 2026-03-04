@@ -1,0 +1,247 @@
+module pg.tests.unit.ptype_017;
+
+import std.string;
+import std.vec;
+import pg.types;
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn column_for_type(name: String, type_oid: Int) -> PgColumn {
+    PgColumn {
+        name: name,
+        table_oid: 0,
+        attr_number: 0,
+        type_oid: type_oid,
+        type_size: -1,
+        type_modifier: -1,
+        format_code: pg_format_text(),
+    }
+}
+
+fn column_for_type_with_format(name: String, type_oid: Int, format_code: Int) -> PgColumn {
+    PgColumn {
+        name: name,
+        table_oid: 0,
+        attr_number: 0,
+        type_oid: type_oid,
+        type_size: -1,
+        type_modifier: -1,
+        format_code: format_code,
+    }
+}
+
+fn ptype_017_new_scalar_oids() -> Vec[Int] {
+    let mut out: Vec[Int] = vec.new_vec();
+    out = vec.push(out, pg_oid_int2());
+    out = vec.push(out, pg_oid_int8());
+    out = vec.push(out, pg_oid_float4());
+    out = vec.push(out, pg_oid_varchar());
+    out = vec.push(out, pg_oid_bpchar());
+    out = vec.push(out, pg_oid_name());
+    out = vec.push(out, pg_oid_oid());
+    out = vec.push(out, pg_oid_regclass());
+    out = vec.push(out, pg_oid_regtype());
+    out = vec.push(out, pg_oid_regprocedure());
+    out = vec.push(out, pg_oid_regnamespace());
+    out = vec.push(out, pg_oid_regrole());
+    out
+}
+
+#[test]
+fn test_ptype_017_oid_constants_and_names_are_registered() -> () {
+    assert(pg_oid_int2() == 21);
+    assert(pg_oid_int8() == 20);
+    assert(pg_oid_float4() == 700);
+    assert(pg_oid_varchar() == 1043);
+    assert(pg_oid_bpchar() == 1042);
+    assert(pg_oid_name() == 19);
+    assert(pg_oid_oid() == 26);
+    assert(pg_oid_regclass() == 2205);
+    assert(pg_oid_regtype() == 2206);
+    assert(pg_oid_regprocedure() == 2202);
+    assert(pg_oid_regnamespace() == 4089);
+    assert(pg_oid_regrole() == 4096);
+
+    assert(string_equals(pg_type_name_for_oid(pg_oid_int2()), "int2"));
+    assert(string_equals(pg_type_name_for_oid(pg_oid_int8()), "int8"));
+    assert(string_equals(pg_type_name_for_oid(pg_oid_float4()), "float4"));
+    assert(string_equals(pg_type_name_for_oid(pg_oid_varchar()), "varchar"));
+    assert(string_equals(pg_type_name_for_oid(pg_oid_bpchar()), "bpchar"));
+    assert(string_equals(pg_type_name_for_oid(pg_oid_name()), "name"));
+    assert(string_equals(pg_type_name_for_oid(pg_oid_oid()), "oid"));
+    assert(string_equals(pg_type_name_for_oid(pg_oid_regclass()), "regclass"));
+    assert(string_equals(pg_type_name_for_oid(pg_oid_regtype()), "regtype"));
+    assert(string_equals(pg_type_name_for_oid(pg_oid_regprocedure()), "regprocedure"));
+    assert(string_equals(pg_type_name_for_oid(pg_oid_regnamespace()), "regnamespace"));
+    assert(string_equals(pg_type_name_for_oid(pg_oid_regrole()), "regrole"));
+}
+
+#[test]
+fn test_ptype_017_new_oids_are_scalar_and_builtin() -> () {
+    let oids = ptype_017_new_scalar_oids();
+    let mut i = 0;
+    while i < oids.len {
+        let oid = match vec.get(oids, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        assert(pg_is_scalar_type_oid(oid));
+        assert(pg_is_builtin_type_oid(oid));
+        assert(pg_can_decode_builtin_by_oid_and_format(oid, pg_format_text()));
+        let family = pg_oid_codec_family(oid);
+        assert(match family {
+            OidCodecScalar() => true,
+            _ => false,
+        });
+        i = i + 1;
+    };
+
+    assert(!pg_is_scalar_type_oid(999999));
+    assert(!pg_is_builtin_type_oid(999999));
+}
+
+#[test]
+fn test_ptype_017_text_decode_dispatch_for_new_scalar_families() -> () {
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type("i2", pg_oid_int2()));
+    cols = vec.push(cols, column_for_type("i8", pg_oid_int8()));
+    cols = vec.push(cols, column_for_type("f4", pg_oid_float4()));
+    cols = vec.push(cols, column_for_type("vc", pg_oid_varchar()));
+    cols = vec.push(cols, column_for_type("bc", pg_oid_bpchar()));
+    cols = vec.push(cols, column_for_type("nm", pg_oid_name()));
+    cols = vec.push(cols, column_for_type("oid", pg_oid_oid()));
+    cols = vec.push(cols, column_for_type("rc", pg_oid_regclass()));
+    cols = vec.push(cols, column_for_type("rt", pg_oid_regtype()));
+    cols = vec.push(cols, column_for_type("rp", pg_oid_regprocedure()));
+    cols = vec.push(cols, column_for_type("rn", pg_oid_regnamespace()));
+    cols = vec.push(cols, column_for_type("rr", pg_oid_regrole()));
+
+    let mut values: Vec[Option[String]] = vec.new_vec();
+    values = vec.push(values, Some("32767"));
+    values = vec.push(values, Some("9001"));
+    values = vec.push(values, Some("3.25"));
+    values = vec.push(values, Some("hello varchar"));
+    values = vec.push(values, Some("X"));
+    values = vec.push(values, Some("pg_type"));
+    values = vec.push(values, Some("42"));
+    values = vec.push(values, Some("pg_catalog.pg_type"));
+    values = vec.push(values, Some("int4"));
+    values = vec.push(values, Some("now()"));
+    values = vec.push(values, Some("pg_catalog"));
+    values = vec.push(values, Some("postgres"));
+
+    let typed = result_to_typed(PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: vec.vec_of(PgRow { values: values }),
+    });
+    let row = match typed_result_row_at(typed, 0) {
+        Ok(v) => v,
+        Err(_) => empty_typed_row(),
+    };
+
+    assert(match typed_row_get_int(row, 0) {
+        Ok(v) => v == 32767,
+        Err(_) => false,
+    });
+    assert(match typed_row_get_int(row, 1) {
+        Ok(v) => v == 9001,
+        Err(_) => false,
+    });
+    assert(match typed_row_get_float(row, 2) {
+        Ok(v) => string_equals(string.float_to_string(v), "3.25"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_text(row, 3) {
+        Ok(v) => string_equals(v, "hello varchar"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_text(row, 4) {
+        Ok(v) => string_equals(v, "X"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_text(row, 5) {
+        Ok(v) => string_equals(v, "pg_type"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_int(row, 6) {
+        Ok(v) => v == 42,
+        Err(_) => false,
+    });
+    assert(match typed_row_get_text(row, 7) {
+        Ok(v) => string_equals(v, "pg_catalog.pg_type"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_text(row, 8) {
+        Ok(v) => string_equals(v, "int4"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_text(row, 9) {
+        Ok(v) => string_equals(v, "now()"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_text(row, 10) {
+        Ok(v) => string_equals(v, "pg_catalog"),
+        Err(_) => false,
+    });
+    assert(match typed_row_get_text(row, 11) {
+        Ok(v) => string_equals(v, "postgres"),
+        Err(_) => false,
+    });
+}
+
+#[test]
+fn test_ptype_017_binary_support_flags_are_explicit() -> () {
+    assert(pg_can_decode_builtin_by_oid_and_format(pg_oid_regtype(), pg_format_binary()));
+
+    assert(!pg_can_decode_builtin_by_oid_and_format(pg_oid_int2(), pg_format_binary()));
+    assert(!pg_can_decode_builtin_by_oid_and_format(pg_oid_int8(), pg_format_binary()));
+    assert(!pg_can_decode_builtin_by_oid_and_format(pg_oid_float4(), pg_format_binary()));
+    assert(!pg_can_decode_builtin_by_oid_and_format(pg_oid_varchar(), pg_format_binary()));
+    assert(!pg_can_decode_builtin_by_oid_and_format(pg_oid_bpchar(), pg_format_binary()));
+    assert(!pg_can_decode_builtin_by_oid_and_format(pg_oid_name(), pg_format_binary()));
+    assert(!pg_can_decode_builtin_by_oid_and_format(pg_oid_oid(), pg_format_binary()));
+    assert(!pg_can_decode_builtin_by_oid_and_format(pg_oid_regclass(), pg_format_binary()));
+    assert(!pg_can_decode_builtin_by_oid_and_format(pg_oid_regprocedure(), pg_format_binary()));
+    assert(!pg_can_decode_builtin_by_oid_and_format(pg_oid_regnamespace(), pg_format_binary()));
+    assert(!pg_can_decode_builtin_by_oid_and_format(pg_oid_regrole(), pg_format_binary()));
+
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type_with_format("i8_bin", pg_oid_int8(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("rt_bin", pg_oid_regtype(), pg_format_binary()));
+
+    let mut values: Vec[Option[String]] = vec.new_vec();
+    values = vec.push(values, Some("9001"));
+    values = vec.push(values, Some("int4"));
+
+    let typed = result_to_typed(PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: vec.vec_of(PgRow { values: values }),
+    });
+    let row = match typed_result_row_at(typed, 0) {
+        Ok(v) => v,
+        Err(_) => empty_typed_row(),
+    };
+
+    let int8_binary_falls_back_to_text = match typed_row_value_at(row, 0) {
+        Ok(v) => match v {
+            Scalar(s) => match s {
+                Text(text) => string_equals(text, "9001"),
+                _ => false,
+            },
+            _ => false,
+        },
+        Err(_) => false,
+    };
+    assert(int8_binary_falls_back_to_text);
+
+    assert(match typed_row_get_text(row, 1) {
+        Ok(v) => string_equals(v, "int4"),
+        Err(_) => false,
+    });
+}

@@ -1,0 +1,93 @@
+module pg.tests.integration.pctrl_001_live;
+
+import std.io;
+import std.string;
+import std.tls;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn cancel_control_client(cfg: PgConfig, backend_pid: Int, backend_key: Int) -> PgClient {
+    let parameters: Vec[PgParameterStatus] = vec.new_vec();
+    PgClient {
+        stream: byte_stream_from_tcp(0),
+        config: cfg,
+        backend_pid: backend_pid,
+        backend_key: backend_key,
+        txn_status: 73,
+        parameters: parameters,
+        type_hints: empty_type_hints(),
+        extension_codecs: empty_extension_codecs(),
+        closed: false,
+    }
+}
+
+fn is_cancel_error(err: PgError) -> Bool {
+    match err {
+        Server(server) =>
+            string.contains(string.to_lower(server.message), "cancel")
+            || string.contains(server.code, "57014"),
+        _ => false,
+    }
+}
+
+#[test]
+fn test_live_pctrl_001_cancel_request_succeeds_for_connected_backend() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+    if client.backend_pid == 0 || client.backend_key == 0 {
+        panic("pctrl-001 requires backend pid/key after connect");
+    } else {
+        ()
+    };
+
+    let control = cancel_control_client(cfg, client.backend_pid, client.backend_key);
+    match cancel_request(control) {
+        Ok(_) => (),
+        Err(err) => panic(message(err)),
+    };
+
+    client = match ping(client) {
+        Ok(next) => next,
+        Err(err) => if is_cancel_error(err) {
+            match ping(client) {
+                Ok(next) => next,
+                Err(next_err) => panic_client(next_err, client),
+            }
+        } else {
+            panic_client(err, client)
+        },
+    };
+    client = match close(client) {
+        Ok(next) => next,
+        Err(err) => panic_client(err, client),
+    };
+    let _closed_ok = client.closed;
+    ()
+}

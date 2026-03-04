@@ -1,0 +1,10 @@
+.DS_Store
+.aic/
+.aic-cache/
+.tmp/
+
+# Local build outputs
+/main
+/e5016_minimal
+/imp_*
+/probe_*

@@ -1,0 +1,16 @@
+{
+  "schema": "aic-test-replay-v1",
+  "replay_id": "11a7beb126047cc6",
+  "path": "tests/unit",
+  "mode": "all",
+  "filter": null,
+  "seed": 0,
+  "time_ms": "1767225600000",
+  "mock_no_real_io": true,
+  "mock_io_capture": true,
+  "trace_id": null,
+  "failed_cases": [
+    "tests/unit/core_tests.aic::test_ptype_020_numeric_range_and_array_stay_text_fallback"
+  ],
+  "generated_at_ms": 1772648621324
+}

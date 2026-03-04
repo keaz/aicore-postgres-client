@@ -1,0 +1,119 @@
+module pg.examples.transaction_helpers;
+
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+import std.io;
+import std.string;
+import std.vec;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn panic_query(err: PgError, fallback: PgClient) -> PgQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: fallback,
+        result: empty_result(),
+    }
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_query(client: PgClient, sql: String) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match simple_query(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query(err, client),
+    }
+}
+
+fn first_cell_int(result: PgResult) -> Int {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    let text = match cell {
+        Some(v) => v,
+        None => "0",
+    };
+    match string.parse_int(text) {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+
+    let dropped = must_query(client, "DROP TABLE IF EXISTS demo_tx_helpers");
+    client = dropped.client;
+    let created = must_query(client, "CREATE TABLE demo_tx_helpers (id SERIAL PRIMARY KEY, label TEXT NOT NULL)");
+    client = created.client;
+
+    client = match begin(client) {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+    client = must_query(client, "INSERT INTO demo_tx_helpers (label) VALUES ('row-1')").client;
+    client = match savepoint(client, "sp_example") {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+    client = must_query(client, "INSERT INTO demo_tx_helpers (label) VALUES ('row-2')").client;
+    client = match rollback_to_savepoint(client, "sp_example") {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+    client = must_query(client, "INSERT INTO demo_tx_helpers (label) VALUES ('row-3')").client;
+    client = match release_savepoint(client, "sp_example") {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+    client = match commit(client) {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+
+    let wrapped = match with_transaction_simple(client, "INSERT INTO demo_tx_helpers (label) VALUES ('wrapped-row')") {
+        Ok(v) => v,
+        Err(err) => panic_query(err, client),
+    };
+    client = wrapped.client;
+
+    let counted = must_query(client, "SELECT count(*) FROM demo_tx_helpers");
+    client = counted.client;
+    println_str(string.format("rows after helpers: {0}", vec.vec_of(string.int_to_string(first_cell_int(counted.result)))));
+
+    client = must_query(client, "DROP TABLE IF EXISTS demo_tx_helpers").client;
+    client = match close(client) {
+        Ok(v) => v,
+        Err(err) => panic_client(err, client),
+    };
+    let _closed_ok = client.closed;
+    0
+}

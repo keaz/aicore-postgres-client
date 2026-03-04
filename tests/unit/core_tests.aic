@@ -1,0 +1,3667 @@
+module pg.tests.unit.core;
+
+import std.buffer;
+import std.bytes;
+import std.crypto;
+import std.string;
+import std.vec;
+import pg.auth;
+import pg.codec;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn expect_ok_bool[T, E](raw: Result[T, E]) -> Bool {
+    match raw {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn expect_ok_value[T](raw: Result[T, PgError], fallback: T) -> T {
+    match raw {
+        Ok(value) => value,
+        Err(_) => fallback,
+    }
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn int_from_u8(value: UInt8) -> Int {
+    let mut out = 0;
+    let mut current: UInt8 = 0u8;
+    while current != value {
+        current = current + 1u8;
+        out = out + 1;
+    };
+    out
+}
+
+fn int_from_i16(value: Int16) -> Int {
+    if value < 0i16 {
+        let mut out = 0;
+        let mut current: Int16 = 0i16;
+        while current > value {
+            current = current - 1i16;
+            out = out - 1;
+        };
+        out
+    } else {
+        let mut out = 0;
+        let mut current: Int16 = 0i16;
+        while current < value {
+            current = current + 1i16;
+            out = out + 1;
+        };
+        out
+    }
+}
+
+fn int_from_i32(value: Int32) -> Int {
+    if value < 0i32 {
+        let mut out = 0;
+        let mut current: Int32 = 0i32;
+        while current > value {
+            current = current - 1i32;
+            out = out - 1;
+        };
+        out
+    } else {
+        let mut out = 0;
+        let mut current: Int32 = 0i32;
+        while current < value {
+            current = current + 1i32;
+            out = out + 1;
+        };
+        out
+    }
+}
+
+fn i16_from_int(value: Int) -> Int16 {
+    if value < 0 {
+        let mut out: Int16 = 0i16;
+        let mut remaining = 0 - value;
+        while remaining > 0 {
+            out = out - 1i16;
+            remaining = remaining - 1;
+        };
+        out
+    } else {
+        let mut out: Int16 = 0i16;
+        let mut remaining = value;
+        while remaining > 0 {
+            out = out + 1i16;
+            remaining = remaining - 1;
+        };
+        out
+    }
+}
+
+fn i32_from_int(value: Int) -> Int32 {
+    if value < 0 {
+        let mut out: Int32 = 0i32;
+        let mut remaining = 0 - value;
+        while remaining > 0 {
+            out = out - 1i32;
+            remaining = remaining - 1;
+        };
+        out
+    } else {
+        let mut out: Int32 = 0i32;
+        let mut remaining = value;
+        while remaining > 0 {
+            out = out + 1i32;
+            remaining = remaining - 1;
+        };
+        out
+    }
+}
+
+fn i64_from_int(value: Int) -> Int64 {
+    if value < 0 {
+        let mut out: Int64 = 0i64;
+        let mut remaining = 0 - value;
+        while remaining > 0 {
+            out = out - 1i64;
+            remaining = remaining - 1;
+        };
+        out
+    } else {
+        let mut out: Int64 = 0i64;
+        let mut remaining = value;
+        while remaining > 0 {
+            out = out + 1i64;
+            remaining = remaining - 1;
+        };
+        out
+    }
+}
+
+fn u8_from_int(value: Int) -> UInt8 {
+    if value <= 0 {
+        0u8
+    } else {
+        let mut out: UInt8 = 0u8;
+        let mut remaining = value;
+        while remaining > 0 && out < 255u8 {
+            out = out + 1u8;
+            remaining = remaining - 1;
+        };
+        out
+    }
+}
+
+fn u8_values(values: Vec[Int]) -> Vec[UInt8] {
+    let mut out: Vec[UInt8] = vec.new_vec();
+    let mut i = 0;
+    while i < values.len {
+        let raw = match vec.get(values, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        out = vec.push(out, u8_from_int(raw));
+        i = i + 1;
+    };
+    out
+}
+
+fn bytes_equal(left: Bytes, right: Bytes) -> Bool {
+    if bytes.byte_len(left) != bytes.byte_len(right) {
+        false
+    } else {
+        let left_values = bytes.to_byte_values(left);
+        let right_values = bytes.to_byte_values(right);
+        let mut same = true;
+        let mut i = 0;
+        while i < left_values.len && same {
+            let left_byte: UInt8 = match vec.get(left_values, i) {
+                Some(v) => v,
+                None => 0u8,
+            };
+            let right_byte: UInt8 = match vec.get(right_values, i) {
+                Some(v) => v,
+                None => 0u8,
+            };
+            if left_byte == right_byte {
+                same = same;
+            } else {
+                same = false;
+            };
+            i = i + 1;
+        };
+        same
+    }
+}
+
+fn bind_frame_read_format_count(buf: ByteBuffer) -> Int {
+    let _tag: UInt8 = match buf_read_u8(buf) {
+        Ok(v) => v,
+        Err(_) => 0u8,
+    };
+    let _length: Int32 = match buf_read_i32_be(buf) {
+        Ok(v) => v,
+        Err(_) => 0i32,
+    };
+    let _portal = match buf_read_cstring(buf) {
+        Ok(v) => v,
+        Err(_) => "",
+    };
+    let _statement = match buf_read_cstring(buf) {
+        Ok(v) => v,
+        Err(_) => "",
+    };
+    match buf_read_i16_be(buf) {
+        Ok(v) => int_from_i16(v),
+        Err(_) => 0,
+    }
+}
+
+fn bind_frame_skip_param_formats(buf: ByteBuffer, format_count: Int) -> () {
+    let mut i = 0;
+    while i < format_count {
+        let _ignored: Int16 = match buf_read_i16_be(buf) {
+            Ok(v) => v,
+            Err(_) => 0i16,
+        };
+        i = i + 1;
+    };
+}
+
+fn bind_frame_skip_param_values(buf: ByteBuffer, count: Int) -> () {
+    let mut i = 0;
+    while i < count {
+        let len = match buf_read_i32_be(buf) {
+            Ok(v) => int_from_i32(v),
+            Err(_) => -1,
+        };
+        if len > 0 {
+            match buf_read_bytes(buf, len) {
+                Ok(_) => (),
+                Err(_) => (),
+            };
+        } else {
+            ()
+        };
+        i = i + 1;
+    };
+}
+
+fn bind_frame_format_count(frame: Bytes) -> Int {
+    let buf = buffer_from_bytes(frame);
+    bind_frame_read_format_count(buf)
+}
+
+fn bind_frame_format_code_at(frame: Bytes, index: Int) -> Int {
+    let buf = buffer_from_bytes(frame);
+    let format_count = bind_frame_read_format_count(buf);
+    if index < 0 || index >= format_count {
+        -1
+    } else {
+        let mut i = 0;
+        let mut out = -1;
+        while i < format_count {
+            let code = match buf_read_i16_be(buf) {
+                Ok(v) => int_from_i16(v),
+                Err(_) => -1,
+            };
+            if i == index {
+                out = code;
+            } else {
+                out = out;
+            };
+            i = i + 1;
+        };
+        out
+    }
+}
+
+fn bind_frame_param_length_at(frame: Bytes, index: Int) -> Int {
+    let buf = buffer_from_bytes(frame);
+    let format_count = bind_frame_read_format_count(buf);
+    bind_frame_skip_param_formats(buf, format_count);
+    let param_count = match buf_read_i16_be(buf) {
+        Ok(v) => int_from_i16(v),
+        Err(_) => 0,
+    };
+    if index < 0 || index >= param_count {
+        -2
+    } else {
+        bind_frame_skip_param_values(buf, index);
+        match buf_read_i32_be(buf) {
+            Ok(v) => int_from_i32(v),
+            Err(_) => -2,
+        }
+    }
+}
+
+fn bind_frame_param_bytes_at(frame: Bytes, index: Int) -> Bytes {
+    let buf = buffer_from_bytes(frame);
+    let format_count = bind_frame_read_format_count(buf);
+    bind_frame_skip_param_formats(buf, format_count);
+    let param_count = match buf_read_i16_be(buf) {
+        Ok(v) => int_from_i16(v),
+        Err(_) => 0,
+    };
+    if index < 0 || index >= param_count {
+        bytes.empty()
+    } else {
+        bind_frame_skip_param_values(buf, index);
+        let len = match buf_read_i32_be(buf) {
+            Ok(v) => int_from_i32(v),
+            Err(_) => -1,
+        };
+        if len > 0 {
+            match buf_read_bytes(buf, len) {
+                Ok(v) => v,
+                Err(_) => bytes.empty(),
+            }
+        } else {
+            bytes.empty()
+        }
+    }
+}
+
+fn data_row_payload_size(cells: Vec[Option[Bytes]]) -> Int {
+    let mut total = 2;
+    let mut i = 0;
+    while i < cells.len {
+        let cell: Option[Bytes] = match vec.get(cells, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        total = total + 4;
+        total = total + match cell {
+            Some(v) => bytes.byte_len(v),
+            None => 0,
+        };
+        i = i + 1;
+    };
+    total
+}
+
+fn write_i16_ignored(buf: ByteBuffer, value: Int) -> () {
+    match buf_write_i16_be(buf, i16_from_int(value)) {
+        Ok(_) => (),
+        Err(_) => (),
+    }
+}
+
+fn write_u8_ignored(buf: ByteBuffer, value: Int) -> () {
+    match buf_write_u8(buf, u8_from_int(value)) {
+        Ok(_) => (),
+        Err(_) => (),
+    }
+}
+
+fn write_i32_ignored(buf: ByteBuffer, value: Int) -> () {
+    match buf_write_i32_be(buf, i32_from_int(value)) {
+        Ok(_) => (),
+        Err(_) => (),
+    }
+}
+
+fn write_i64_ignored(buf: ByteBuffer, value: Int) -> () {
+    match buf_write_i64_be(buf, i64_from_int(value)) {
+        Ok(_) => (),
+        Err(_) => (),
+    }
+}
+
+fn write_bytes_ignored(buf: ByteBuffer, value: Bytes) -> () {
+    match buf_write_bytes(buf, value) {
+        Ok(_) => (),
+        Err(_) => (),
+    }
+}
+
+fn write_data_row_cell_bytes(buf: ByteBuffer, value: Bytes) -> () {
+    write_i32_ignored(buf, bytes.byte_len(value));
+    write_bytes_ignored(buf, value);
+}
+
+fn build_data_row_payload(cells: Vec[Option[Bytes]]) -> Bytes {
+    let size = data_row_payload_size(cells);
+    let buf = new_buffer(size);
+    write_i16_ignored(buf, cells.len);
+    let mut i = 0;
+    while i < cells.len {
+        let cell: Option[Bytes] = match vec.get(cells, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        match cell {
+            None => write_i32_ignored(buf, -1),
+            Some(value) => write_data_row_cell_bytes(buf, value),
+        };
+        i = i + 1;
+    };
+    buffer_to_bytes(buf)
+}
+
+fn bytes_from_values_or_empty(raw: Vec[UInt8]) -> Bytes {
+    match bytes.from_byte_values(raw) {
+        Ok(v) => v,
+        Err(_) => bytes.empty(),
+    }
+}
+
+fn bytes_i32_be(value: Int) -> Bytes {
+    let buf = new_buffer(4);
+    write_i32_ignored(buf, value);
+    buffer_to_bytes(buf)
+}
+
+fn bytes_i64_be(value: Int) -> Bytes {
+    let buf = new_buffer(8);
+    write_i64_ignored(buf, value);
+    buffer_to_bytes(buf)
+}
+
+fn bytes_join(parts: Vec[Bytes]) -> Bytes {
+    let mut raw: Vec[UInt8] = vec.new_vec();
+    let mut i = 0;
+    while i < parts.len {
+        let part = match vec.get(parts, i) {
+            Some(v) => v,
+            None => bytes.empty(),
+        };
+        raw = vec.append(raw, bytes.to_byte_values(part));
+        i = i + 1;
+    };
+    bytes_from_values_or_empty(raw)
+}
+
+fn frame_tag(frame: Bytes) -> Int {
+    let buf = buffer_from_bytes(frame);
+    match buf_read_u8(buf) {
+        Ok(v) => int_from_u8(v),
+        Err(_) => -1,
+    }
+}
+
+fn frame_length(frame: Bytes) -> Int {
+    let buf = buffer_from_bytes(frame);
+    let _tag: UInt8 = match buf_read_u8(buf) {
+        Ok(v) => v,
+        Err(_) => 0u8,
+    };
+    match buf_read_i32_be(buf) {
+        Ok(v) => int_from_i32(v),
+        Err(_) => -1,
+    }
+}
+
+fn frame_payload(frame: Bytes) -> Bytes {
+    let buf = buffer_from_bytes(frame);
+    let _tag: UInt8 = match buf_read_u8(buf) {
+        Ok(v) => v,
+        Err(_) => 0u8,
+    };
+    let declared = match buf_read_i32_be(buf) {
+        Ok(v) => int_from_i32(v),
+        Err(_) => 0,
+    };
+    let payload_len = declared - 4;
+    if payload_len <= 0 {
+        bytes.empty()
+    } else {
+        match buf_read_bytes(buf, payload_len) {
+            Ok(v) => v,
+            Err(_) => bytes.empty(),
+        }
+    }
+}
+
+fn build_copy_response_payload(format: Int, column_formats: Vec[Int]) -> Bytes {
+    let size = 3 + column_formats.len * 2;
+    let buf = new_buffer(size);
+    write_u8_ignored(buf, format);
+    write_i16_ignored(buf, column_formats.len);
+    let mut i = 0;
+    while i < column_formats.len {
+        let column_format = match vec.get(column_formats, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        write_i16_ignored(buf, column_format);
+        i = i + 1;
+    };
+    buffer_to_bytes(buf)
+}
+
+fn has_null_bytes(values: Vec[Option[Bytes]]) -> Bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < values.len && !found {
+        let value: Option[Bytes] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let is_null = match value {
+            Some(_) => false,
+            None => true,
+        };
+        if is_null {
+            found = true;
+        } else {
+            found = found;
+        };
+        i = i + 1;
+    };
+    found
+}
+
+fn build_binary_array_payload(element_type_oid: Int, dims: Vec[Int], values: Vec[Option[Bytes]]) -> Bytes {
+    let mut size = 12 + dims.len * 8;
+    let mut i = 0;
+    while i < values.len {
+        let value: Option[Bytes] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        size = size + 4;
+        size = size + match value {
+            Some(v) => bytes.byte_len(v),
+            None => 0,
+        };
+        i = i + 1;
+    };
+
+    let buf = new_buffer(size);
+    write_i32_ignored(buf, dims.len);
+    write_i32_ignored(buf, if has_null_bytes(values) { 1 } else { 0 });
+    write_i32_ignored(buf, element_type_oid);
+
+    let mut d = 0;
+    while d < dims.len {
+        let dim = match vec.get(dims, d) {
+            Some(v) => v,
+            None => 0,
+        };
+        write_i32_ignored(buf, dim);
+        write_i32_ignored(buf, 1);
+        d = d + 1;
+    };
+
+    let mut j = 0;
+    while j < values.len {
+        let value: Option[Bytes] = match vec.get(values, j) {
+            Some(v) => v,
+            None => None(),
+        };
+        let bytes_value = match value {
+            Some(v) => v,
+            None => bytes.empty(),
+        };
+        let has_value = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_value {
+            write_i32_ignored(buf, bytes.byte_len(bytes_value));
+            write_bytes_ignored(buf, bytes_value);
+        } else {
+            write_i32_ignored(buf, -1);
+        };
+        j = j + 1;
+    };
+
+    buffer_to_bytes(buf)
+}
+
+fn empty_columns() -> Vec[PgColumn] {
+    let values: Vec[PgColumn] = vec.new_vec();
+    values
+}
+
+fn empty_rows() -> Vec[PgRow] {
+    let values: Vec[PgRow] = vec.new_vec();
+    values
+}
+
+fn column_for_type_with_format(name: String, type_oid: Int, format_code: Int) -> PgColumn {
+    PgColumn {
+        name: name,
+        table_oid: 0,
+        attr_number: 0,
+        type_oid: type_oid,
+        type_size: 0,
+        type_modifier: 0,
+        format_code: format_code,
+    }
+}
+
+fn column_for_type(name: String, type_oid: Int) -> PgColumn {
+    column_for_type_with_format(name, type_oid, pg_format_text())
+}
+
+fn range_bound_is_unbounded(bound: PgRangeBound) -> Bool {
+    match bound {
+        Unbounded() => true,
+        _ => false,
+    }
+}
+
+fn range_bound_inclusive_equals(bound: PgRangeBound, expected: String) -> Bool {
+    match bound {
+        Inclusive(value) => string_equals(value, expected),
+        _ => false,
+    }
+}
+
+fn range_bound_exclusive_equals(bound: PgRangeBound, expected: String) -> Bool {
+    match bound {
+        Exclusive(value) => string_equals(value, expected),
+        _ => false,
+    }
+}
+
+fn value_is_int4_range_1_10(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            Int4Range(r) => !r.empty
+                && range_bound_inclusive_equals(r.lower, "1")
+                && range_bound_exclusive_equals(r.upper, "10"),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn value_is_empty_int8_range(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            Int8Range(r) => r.empty,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn value_is_unbounded_to_inclusive_date(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            DateRange(r) => !r.empty
+                && range_bound_is_unbounded(r.lower)
+                && range_bound_inclusive_equals(r.upper, "2026-12-31"),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn int4_multirange_shape_ok(values: Vec[PgRange]) -> Bool {
+    let second = match vec.get(values, 1) {
+        Some(v) => v,
+        None => PgRange {
+            empty: true,
+            lower: Unbounded(),
+            upper: Unbounded(),
+        },
+    };
+    let third = match vec.get(values, 2) {
+        Some(v) => v,
+        None => PgRange {
+            empty: true,
+            lower: Unbounded(),
+            upper: Unbounded(),
+        },
+    };
+    values.len == 3 && second.empty && range_bound_is_unbounded(third.upper)
+}
+
+fn value_is_int4_multirange_shape(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            Int4MultiRange(values) => int4_multirange_shape_ok(values),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn point_is(point: PgPoint, x: Float, y: Float) -> Bool {
+    point.x == x && point.y == y
+}
+
+fn value_is_point_1_2(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            Point(point) => point_is(point, 1.0, 2.0),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn value_is_line_1_neg1_0(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            Line(line) => line.a == 1.0 && line.b == -1.0 && line.c == 0.0,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn value_is_lseg_1_2_to_3_4(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            Lseg(seg) => point_is(seg.p1, 1.0, 2.0) && point_is(seg.p2, 3.0, 4.0),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn value_is_box_with_two_points(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            Box(b) => point_is(b.high, 3.0, 4.0) && point_is(b.low, 1.0, 2.0),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn value_is_open_path_three_points(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            Path(path) => !path.closed && path.points.len == 3,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn value_is_polygon_three_points(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            Polygon(poly) => poly.points.len == 3,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn value_is_circle_center_1_2_radius_3(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            Circle(circle) => point_is(circle.center, 1.0, 2.0) && circle.radius == 3.0,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn value_is_enum_status_active(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            EnumValue(ev) => string_equals(ev.type_name, "status_enum") && string_equals(ev.label, "active"),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn value_is_domain_positive_qty_42(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            DomainValue(dv) => string_equals(dv.type_name, "positive_qty") && string_equals(dv.text, "42"),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn composite_value_shape_ok(cv: PgCompositeValue) -> Bool {
+    let first: Option[String] = match vec.get(cv.fields, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    let second: Option[String] = match vec.get(cv.fields, 1) {
+        Some(v) => v,
+        None => None(),
+    };
+    let third: Option[String] = match vec.get(cv.fields, 2) {
+        Some(v) => v,
+        None => None(),
+    };
+    let fourth: Option[String] = match vec.get(cv.fields, 3) {
+        Some(v) => v,
+        None => None(),
+    };
+    let first_ok = match first {
+        Some(text) => string_equals(text, "1"),
+        None => false,
+    };
+    let second_ok = match second {
+        Some(text) => string_equals(text, "a,b"),
+        None => false,
+    };
+    let third_ok = match third {
+        Some(_) => false,
+        None => true,
+    };
+    let fourth_ok = match fourth {
+        Some(text) => string_equals(text, "NULL"),
+        None => false,
+    };
+    string_equals(cv.type_name, "demo_pair") && cv.fields.len == 4 && first_ok && second_ok && third_ok && fourth_ok
+}
+
+fn value_is_composite_shape(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            CompositeValue(cv) => composite_value_shape_ok(cv),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn value_is_extension_with_codec_and_text(value: PgValue, codec_name: String, text: String) -> Bool {
+    match value_as_extension(value) {
+        Some(v) => string_equals(v.codec_name, codec_name) && string_equals(v.text, text),
+        None => false,
+    }
+}
+
+#[test]
+fn test_default_config_is_valid() -> () {
+    let cfg = default_config();
+    let norm = normalize(cfg);
+    assert(expect_ok_bool(norm));
+}
+
+#[test]
+fn test_conninfo_parser() -> () {
+    let parsed = parse_kv_conninfo("host=localhost port=55432 user=aic password=aicpass dbname=aicdb connect_timeout_ms=3000 io_timeout_ms=4000 prefer_tls=false");
+    assert(expect_ok_bool(parsed));
+    let cfg = expect_ok_value(parsed, default_config());
+    assert(string_equals(cfg.host, "localhost"));
+    assert(cfg.port == 55432);
+    assert(string_equals(cfg.user, "aic"));
+    assert(string_equals(cfg.password, "aicpass"));
+    assert(string_equals(cfg.database, "aicdb"));
+    assert(cfg.connect_timeout_ms == 3000);
+    assert(cfg.io_timeout_ms == 4000);
+}
+
+#[test]
+fn test_startup_frame_length_is_self_consistent() -> () {
+    let raw = encode_startup_message("user", "db", "app");
+    assert(expect_ok_bool(raw));
+    let frame = expect_ok_value(raw, bytes.empty());
+    let parser = buffer_from_bytes(frame);
+    let declared = match buf_read_i32_be(parser) {
+        Ok(v) => v,
+        Err(_) => 0,
+    };
+    assert(declared == bytes.byte_len(frame));
+}
+
+#[test]
+fn test_command_tag_row_count_parser() -> () {
+    assert(command_tag_affected_rows("INSERT 0 12") == 12);
+    assert(command_tag_affected_rows("UPDATE 7") == 7);
+    assert(command_tag_affected_rows("CREATE TABLE") == 0);
+}
+
+#[test]
+fn test_copy_protocol_frame_encoders_use_expected_tags_and_payloads() -> () {
+    let copy_data = encode_copy_data_message(bytes.from_string("a,b,c\n"));
+    assert(expect_ok_bool(copy_data));
+    let copy_data_frame = expect_ok_value(copy_data, bytes.empty());
+    assert(frame_tag(copy_data_frame) == tag_copy_data());
+    assert(frame_length(copy_data_frame) == 10);
+    assert(bytes_equal(frame_payload(copy_data_frame), bytes.from_string("a,b,c\n")));
+
+    let copy_done = encode_copy_done_message();
+    assert(expect_ok_bool(copy_done));
+    let copy_done_frame = expect_ok_value(copy_done, bytes.empty());
+    assert(frame_tag(copy_done_frame) == tag_copy_done());
+    assert(frame_length(copy_done_frame) == 4);
+    assert(bytes.byte_len(frame_payload(copy_done_frame)) == 0);
+
+    let copy_fail = encode_copy_fail_message("abort");
+    assert(expect_ok_bool(copy_fail));
+    let copy_fail_frame = expect_ok_value(copy_fail, bytes.empty());
+    assert(frame_tag(copy_fail_frame) == tag_copy_fail());
+    let copy_fail_payload = frame_payload(copy_fail_frame);
+    let copy_fail_buf = buffer_from_bytes(copy_fail_payload);
+    let copy_fail_text = match buf_read_cstring(copy_fail_buf) {
+        Ok(v) => v,
+        Err(_) => "",
+    };
+    assert(string_equals(copy_fail_text, "abort"));
+}
+
+#[test]
+fn test_copy_response_parser_decodes_format_and_column_formats() -> () {
+    let mut column_formats: Vec[Int] = vec.new_vec();
+    column_formats = vec.push(column_formats, 0);
+    column_formats = vec.push(column_formats, 1);
+    column_formats = vec.push(column_formats, 0);
+    let payload = build_copy_response_payload(0, column_formats);
+    let parsed = parse_copy_response(payload);
+    assert(expect_ok_bool(parsed));
+    let response = match parsed {
+        Ok(v) => v,
+        Err(_) => PgCopyResponse {
+            format: 0,
+            column_formats: vec.new_vec(),
+        },
+    };
+    assert(response.format == 0);
+    assert(response.column_formats.len == 3);
+    assert(match vec.get(response.column_formats, 0) { Some(v) => v, None => -1 } == 0);
+    assert(match vec.get(response.column_formats, 1) { Some(v) => v, None => -1 } == 1);
+    assert(match vec.get(response.column_formats, 2) { Some(v) => v, None => -1 } == 0);
+}
+
+#[test]
+fn test_copy_response_parser_rejects_invalid_payloads() -> () {
+    let invalid_format_payload = build_copy_response_payload(9, vec.new_vec());
+    let invalid_format = parse_copy_response(invalid_format_payload);
+    assert(match invalid_format {
+        Ok(_) => false,
+        Err(_) => true,
+    });
+
+    let truncated = new_buffer(3);
+    write_u8_ignored(truncated, 0);
+    write_i16_ignored(truncated, 1);
+    let invalid_columns = parse_copy_response(buffer_to_bytes(truncated));
+    assert(match invalid_columns {
+        Ok(_) => false,
+        Err(_) => true,
+    });
+}
+
+#[test]
+fn test_md5_password_vector() -> () {
+    let salt = bytes.from_string("abcd");
+    let out = legacy_md5_password("user", "password", salt);
+    assert(string_equals(out, "md5d5d3316b3e3c349e6ec421e824f2f990"));
+}
+
+#[test]
+fn test_scram_flow_and_server_verify() -> () {
+    let first = build_client_first("demo", "clientnonce");
+    let parsed = parse_server_first("r=clientnonceServer,s=c2FsdHlzYWx0,i=4096");
+    assert(expect_ok_bool(parsed));
+    let server = expect_ok_value(parsed, empty_scram_server_first());
+
+    let built = build_client_final("pencil", first, server);
+    assert(expect_ok_bool(built));
+    let final = expect_ok_value(built, empty_scram_client_final());
+
+    assert(string.starts_with(final.raw, "c=biws,r=clientnonceServer,p="));
+    assert(bytes.byte_len(final.server_signature) == 32);
+
+    let verifier = string.format("v={0}", vec_of(base64_encode(final.server_signature)));
+    let verified = verify_server_final(verifier, final.server_signature);
+    assert(expect_ok_bool(verified));
+    assert(expect_ok_value(verified, false));
+}
+
+#[test]
+fn test_closed_error_message_is_stable() -> () {
+    assert(string_equals(message(Closed()), "connection closed"));
+}
+
+#[test]
+fn test_batch_query_outcome_can_hold_two_results() -> () {
+    let first = PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: empty_columns(),
+        rows: empty_rows(),
+    };
+    let second = PgResult {
+        command_tag: "SELECT 2",
+        affected_rows: 1,
+        columns: empty_columns(),
+        rows: empty_rows(),
+    };
+    let out = PgBatchQueryOutcome {
+        client: 7,
+        results: vec.push(vec.push(empty_batch_results(), first), second),
+    };
+    assert(out.results.len == 2);
+}
+
+#[test]
+fn test_typed_value_model_text_roundtrip_basics() -> () {
+    let from_null = value_from_text(None());
+    let null_ok = match from_null {
+        Scalar(_) => false,
+        _ => true,
+    };
+    assert(null_ok);
+
+    let from_text = value_from_text(Some("hello"));
+    let text_ok = match from_text {
+        Scalar(scalar) => match scalar {
+            Text(value) => string_equals(value, "hello"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(text_ok);
+
+    let int_param = param_to_text(ParamInt(42));
+    let int_ok = match int_param {
+        Some(value) => string_equals(value, "42"),
+        None => false,
+    };
+    assert(int_ok);
+
+    let bytes_param = param_to_text(ParamBytes(bytes.from_string("abc")));
+    let bytes_ok = match bytes_param {
+        Some(value) => string_equals(value, "abc"),
+        None => false,
+    };
+    assert(bytes_ok);
+
+    let json_param = param_to_text(ParamJson("{\"k\":1}"));
+    let json_ok = match json_param {
+        Some(value) => string_equals(value, "{\"k\":1}"),
+        None => false,
+    };
+    assert(json_ok);
+
+    let timetz_param = param_to_text(ParamTimetz("04:05:06+07"));
+    let timetz_ok = match timetz_param {
+        Some(value) => string_equals(value, "04:05:06+07"),
+        None => false,
+    };
+    assert(timetz_ok);
+
+    let interval_param = param_to_text(ParamInterval("1 day 02:03:04"));
+    let interval_ok = match interval_param {
+        Some(value) => string_equals(value, "1 day 02:03:04"),
+        None => false,
+    };
+    assert(interval_ok);
+
+    let inet_param = param_to_text(ParamInet("192.168.1.2"));
+    let inet_ok = match inet_param {
+        Some(value) => string_equals(value, "192.168.1.2"),
+        None => false,
+    };
+    assert(inet_ok);
+
+    let cidr_param = param_to_text(ParamCidr("10.20.0.0/16"));
+    let cidr_ok = match cidr_param {
+        Some(value) => string_equals(value, "10.20.0.0/16"),
+        None => false,
+    };
+    assert(cidr_ok);
+
+    let macaddr_param = param_to_text(ParamMacaddr("08:00:2b:01:02:03"));
+    let macaddr_ok = match macaddr_param {
+        Some(value) => string_equals(value, "08:00:2b:01:02:03"),
+        None => false,
+    };
+    assert(macaddr_ok);
+
+    let bit_param = param_to_text(ParamBit("1010"));
+    let bit_ok = match bit_param {
+        Some(value) => string_equals(value, "1010"),
+        None => false,
+    };
+    assert(bit_ok);
+
+    let varbit_param = param_to_text(ParamVarbit("1110001"));
+    let varbit_ok = match varbit_param {
+        Some(value) => string_equals(value, "1110001"),
+        None => false,
+    };
+    assert(varbit_ok);
+
+    let xml_param = param_to_text(ParamXml("<root><v>1</v></root>"));
+    let xml_ok = match xml_param {
+        Some(value) => string_equals(value, "<root><v>1</v></root>"),
+        None => false,
+    };
+    assert(xml_ok);
+
+    let money_param = param_to_text(ParamMoney("$12.34"));
+    let money_ok = match money_param {
+        Some(value) => string_equals(value, "$12.34"),
+        None => false,
+    };
+    assert(money_ok);
+
+    let tsvector_param = param_to_text(ParamTsvector("'fat':2 'rat':3"));
+    let tsvector_ok = match tsvector_param {
+        Some(value) => string_equals(value, "'fat':2 'rat':3"),
+        None => false,
+    };
+    assert(tsvector_ok);
+
+    let tsquery_param = param_to_text(ParamTsquery("fat & rat"));
+    let tsquery_ok = match tsquery_param {
+        Some(value) => string_equals(value, "fat & rat"),
+        None => false,
+    };
+    assert(tsquery_ok);
+
+    let missing_value: Option[String] = None();
+    let raw_values = vec.append(vec.vec_of(Some("alpha")), vec.vec_of(missing_value));
+    let typed_values = params_from_text(raw_values);
+    let first_typed_ok = match vec.get(typed_values, 0) {
+        Some(value) => match value {
+            ParamText(text) => string_equals(text, "alpha"),
+            _ => false,
+        },
+        None => false,
+    };
+    let second_typed_ok = match vec.get(typed_values, 1) {
+        Some(value) => match value {
+            _ => match param_to_text(value) {
+                Some(_) => false,
+                None => true,
+            },
+        },
+        None => false,
+    };
+    assert(first_typed_ok);
+    assert(second_typed_ok);
+
+    let null_param = param_from_text(None());
+    let roundtrip_text = params_to_text(vec.append(vec.vec_of(ParamInt(9)), vec.vec_of(null_param)));
+    let first_text_ok = match vec.get(roundtrip_text, 0) {
+        Some(value) => match value {
+            Some(text) => string_equals(text, "9"),
+            None => false,
+        },
+        None => false,
+    };
+    let second_text_ok = match vec.get(roundtrip_text, 1) {
+        Some(value) => match value {
+            Some(_) => false,
+            None => true,
+        },
+        None => false,
+    };
+    assert(first_text_ok);
+    assert(second_text_ok);
+}
+
+#[test]
+fn test_ptype_001_legacy_execute_prepared_bridge_matches_typed_bind_payload() -> () {
+    let none_text: Option[String] = None();
+    let legacy_params_for_typed = vec.append(
+        vec.append(vec.vec_of(Some("bridge-user")), vec.vec_of(Some("7"))),
+        vec.vec_of(none_text)
+    );
+    let typed_params = params_from_text(legacy_params_for_typed);
+
+    let legacy_params_for_bind = vec.append(
+        vec.append(vec.vec_of(Some("bridge-user")), vec.vec_of(Some("7"))),
+        vec.vec_of(none_text)
+    );
+    let legacy_encoded = encode_bind_message("", "bridge_stmt", legacy_params_for_bind);
+    let typed_encoded = encode_bind_message_typed("", "bridge_stmt", typed_params);
+
+    assert(expect_ok_bool(legacy_encoded));
+    assert(expect_ok_bool(typed_encoded));
+
+    let legacy_frame = expect_ok_value(legacy_encoded, bytes.empty());
+    let typed_frame = expect_ok_value(typed_encoded, bytes.empty());
+    assert(bytes_equal(legacy_frame, typed_frame));
+}
+
+#[test]
+fn test_ptype_001_invalid_typed_decode_falls_back_to_text() -> () {
+    let cols = vec.vec_of(column_for_type("bad_int_arr", pg_oid_int4_array()));
+    let row_values = vec.vec_of(Some("{1,nope,3}"));
+    let rows = vec.vec_of(PgRow { values: row_values });
+    let raw = PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: rows,
+    };
+
+    let typed = result_to_typed(raw);
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+    let value = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let fallback_ok = match value {
+        Scalar(v) => match v {
+            Text(text) => string_equals(text, "{1,nope,3}"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(fallback_ok);
+}
+
+#[test]
+fn test_ptype_002_oid_registry_mapping_and_param_defaults() -> () {
+    assert(pg_is_text_format(pg_format_text()));
+    assert(pg_is_binary_format(pg_format_binary()));
+    assert(!pg_is_text_format(pg_format_binary()));
+
+    assert(string_equals(pg_type_name_for_oid(pg_oid_text_array()), "_text"));
+    assert(string_equals(pg_type_name_for_oid(pg_oid_int4_range()), "int4range"));
+    assert(string_equals(pg_type_name_for_oid(pg_oid_point()), "point"));
+    assert(string_equals(pg_type_name_for_oid(999999), ""));
+
+    let array_family_ok = match pg_oid_codec_family(pg_oid_text_array()) {
+        OidCodecArray() => true,
+        _ => false,
+    };
+    assert(array_family_ok);
+    let range_family_ok = match pg_oid_codec_family(pg_oid_int4_range()) {
+        OidCodecRange() => true,
+        _ => false,
+    };
+    assert(range_family_ok);
+    let geometry_family_ok = match pg_oid_codec_family(pg_oid_point()) {
+        OidCodecGeometry() => true,
+        _ => false,
+    };
+    assert(geometry_family_ok);
+    let scalar_family_ok = match pg_oid_codec_family(pg_oid_text()) {
+        OidCodecScalar() => true,
+        _ => false,
+    };
+    assert(scalar_family_ok);
+    let unknown_family_ok = match pg_oid_codec_family(999999) {
+        OidCodecUnknown() => true,
+        _ => false,
+    };
+    assert(unknown_family_ok);
+
+    assert(pg_is_builtin_type_oid(pg_oid_jsonb()));
+    assert(!pg_is_builtin_type_oid(999999));
+    assert(pg_can_decode_builtin_by_oid_and_format(pg_oid_text_array(), pg_format_text()));
+    assert(pg_can_decode_builtin_by_oid_and_format(pg_oid_text_array(), pg_format_binary()));
+    assert(pg_can_decode_builtin_by_oid_and_format(pg_oid_bool(), pg_format_text()));
+    assert(pg_can_decode_builtin_by_oid_and_format(pg_oid_bool(), pg_format_binary()));
+    assert(pg_can_decode_builtin_by_oid_and_format(pg_oid_bytea(), pg_format_binary()));
+    assert(pg_can_decode_builtin_by_oid_and_format(pg_oid_numeric(), pg_format_binary()));
+    assert(pg_can_decode_builtin_by_oid_and_format(pg_oid_timestamp(), pg_format_binary()));
+    assert(pg_can_decode_builtin_by_oid_and_format(pg_oid_uuid(), pg_format_binary()));
+
+    let none_text: Option[String] = None();
+    assert(pg_default_type_oid_for_param(ParamInt(42)) == pg_oid_int4());
+    assert(pg_default_type_oid_for_param(ParamJsonb("{\"k\":1}")) == pg_oid_jsonb());
+    assert(
+        pg_default_type_oid_for_param(
+            ParamTextArray(vec.append(vec.vec_of(Some("alpha")), vec.vec_of(none_text)))
+        ) == pg_oid_text_array()
+    );
+    let int4_range = PgRange {
+        empty: false,
+        lower: Inclusive("1"),
+        upper: Exclusive("2"),
+    };
+    assert(pg_default_type_oid_for_param(ParamInt4Range(int4_range)) == pg_oid_int4_range());
+    assert(
+        pg_default_type_oid_for_param(
+            ParamPoint(PgPoint {
+                x: 1.0,
+                y: 2.0,
+            })
+        ) == pg_oid_point()
+    );
+    assert(pg_default_type_oid_for_param(ParamEnum("active")) == 0);
+}
+
+#[test]
+fn test_ptype_002_decode_dispatch_respects_column_format() -> () {
+    let cols = vec.append(
+        vec.vec_of(column_for_type_with_format("arr_binary", pg_oid_text_array(), pg_format_binary())),
+        vec.vec_of(column_for_type_with_format("arr_text", pg_oid_text_array(), pg_format_text()))
+    );
+    let row_values = vec.append(
+        vec.vec_of(Some("{\"alpha\",NULL}")),
+        vec.vec_of(Some("{\"alpha\",NULL}"))
+    );
+    let rows = vec.vec_of(PgRow { values: row_values });
+    let raw = PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: rows,
+    };
+
+    let typed = result_to_typed(raw);
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+
+    let c0 = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c0_ok = match c0 {
+        Scalar(v) => match v {
+            TextArray(values) => values.len == 2,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c0_ok);
+
+    let c1 = match vec.get(row.values, 1) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c1_ok = match c1 {
+        Scalar(v) => match v {
+            TextArray(values) => values.len == 2,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c1_ok);
+}
+
+#[test]
+fn test_ptype_003_scalar_text_decodes_for_known_oids() -> () {
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type("bool_col", pg_oid_bool()));
+    cols = vec.push(cols, column_for_type("int_col", pg_oid_int4()));
+    cols = vec.push(cols, column_for_type("float_col", pg_oid_float8()));
+    cols = vec.push(cols, column_for_type("numeric_col", pg_oid_numeric()));
+    cols = vec.push(cols, column_for_type("text_col", pg_oid_text()));
+    cols = vec.push(cols, column_for_type("bytea_col", pg_oid_bytea()));
+    cols = vec.push(cols, column_for_type("json_col", pg_oid_json()));
+    cols = vec.push(cols, column_for_type("jsonb_col", pg_oid_jsonb()));
+    cols = vec.push(cols, column_for_type("uuid_col", pg_oid_uuid()));
+    cols = vec.push(cols, column_for_type("date_col", pg_oid_date()));
+    cols = vec.push(cols, column_for_type("time_col", pg_oid_time()));
+    cols = vec.push(cols, column_for_type("timetz_col", pg_oid_timetz()));
+    cols = vec.push(cols, column_for_type("interval_col", pg_oid_interval()));
+    cols = vec.push(cols, column_for_type("timestamp_col", pg_oid_timestamp()));
+    cols = vec.push(cols, column_for_type("timestamptz_col", pg_oid_timestamptz()));
+
+    let mut row_values: Vec[Option[String]] = vec.new_vec();
+    row_values = vec.push(row_values, Some("t"));
+    row_values = vec.push(row_values, Some("-42"));
+    row_values = vec.push(row_values, Some("3.5"));
+    row_values = vec.push(row_values, Some("12345.6789"));
+    row_values = vec.push(row_values, Some("plain-text"));
+    row_values = vec.push(row_values, Some("\\x00ff102a"));
+    row_values = vec.push(row_values, Some("{\"k\":1}"));
+    row_values = vec.push(row_values, Some("{\"arr\":[1,2]}"));
+    row_values = vec.push(row_values, Some("550e8400-e29b-41d4-a716-446655440000"));
+    row_values = vec.push(row_values, Some("2026-01-02"));
+    row_values = vec.push(row_values, Some("03:04:05"));
+    row_values = vec.push(row_values, Some("04:05:06+07"));
+    row_values = vec.push(row_values, Some("1 day 02:03:04"));
+    row_values = vec.push(row_values, Some("2026-01-02 03:04:05"));
+    row_values = vec.push(row_values, Some("2026-01-02 03:04:05+00"));
+
+    let rows = vec.vec_of(PgRow { values: row_values });
+    let raw = PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: rows,
+    };
+    let typed = result_to_typed(raw);
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+
+    let expected_byte_values: Vec[UInt8] = u8_values(vec.append(
+        vec.append(vec.vec_of(0), vec.vec_of(255)),
+        vec.append(vec.vec_of(16), vec.vec_of(42))
+    ));
+    let expected_bytes = match bytes.from_byte_values(expected_byte_values) {
+        Ok(v) => v,
+        Err(_) => bytes.empty(),
+    };
+
+    let c0 = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c0_ok = match c0 {
+        Scalar(v) => match v {
+            Bool(value) => value,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c0_ok);
+
+    let c1 = match vec.get(row.values, 1) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c1_ok = match c1 {
+        Scalar(v) => match v {
+            Int(value) => value == -42,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c1_ok);
+
+    let c2 = match vec.get(row.values, 2) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c2_ok = match c2 {
+        Scalar(v) => match v {
+            Float(value) => value == 3.5,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c2_ok);
+
+    let c3 = match vec.get(row.values, 3) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c3_ok = match c3 {
+        Scalar(v) => match v {
+            Numeric(value) => string_equals(value, "12345.6789"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c3_ok);
+
+    let c4 = match vec.get(row.values, 4) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c4_ok = match c4 {
+        Scalar(v) => match v {
+            Text(value) => string_equals(value, "plain-text"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c4_ok);
+
+    let c5 = match vec.get(row.values, 5) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c5_ok = match c5 {
+        Scalar(v) => match v {
+            Bytes(value) => bytes_equal(value, expected_bytes),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c5_ok);
+
+    let c6 = match vec.get(row.values, 6) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c6_ok = match c6 {
+        Scalar(v) => match v {
+            Json(value) => string_equals(value, "{\"k\":1}"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c6_ok);
+
+    let c7 = match vec.get(row.values, 7) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c7_ok = match c7 {
+        Scalar(v) => match v {
+            Jsonb(value) => string_equals(value, "{\"arr\":[1,2]}"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c7_ok);
+
+    let c8 = match vec.get(row.values, 8) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c8_ok = match c8 {
+        Scalar(v) => match v {
+            Uuid(value) => string_equals(value, "550e8400-e29b-41d4-a716-446655440000"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c8_ok);
+
+    let c9 = match vec.get(row.values, 9) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c9_ok = match c9 {
+        Scalar(v) => match v {
+            Date(value) => string_equals(value, "2026-01-02"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c9_ok);
+
+    let c10 = match vec.get(row.values, 10) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c10_ok = match c10 {
+        Scalar(v) => match v {
+            Time(value) => string_equals(value, "03:04:05"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c10_ok);
+
+    let c11 = match vec.get(row.values, 11) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c11_ok = match c11 {
+        Scalar(v) => match v {
+            Timetz(value) => string_equals(value, "04:05:06+07"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c11_ok);
+
+    let c12 = match vec.get(row.values, 12) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c12_ok = match c12 {
+        Scalar(v) => match v {
+            Interval(value) => string_equals(value, "1 day 02:03:04"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c12_ok);
+
+    let c13 = match vec.get(row.values, 13) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c13_ok = match c13 {
+        Scalar(v) => match v {
+            Timestamp(value) => string_equals(value, "2026-01-02 03:04:05"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c13_ok);
+
+    let c14 = match vec.get(row.values, 14) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c14_ok = match c14 {
+        Scalar(v) => match v {
+            Timestamptz(value) => string_equals(value, "2026-01-02 03:04:05+00"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c14_ok);
+}
+
+#[test]
+fn test_ptype_003_malformed_scalar_payloads_fall_back_to_text() -> () {
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type("bad_bool", pg_oid_bool()));
+    cols = vec.push(cols, column_for_type("bad_int", pg_oid_int4()));
+    cols = vec.push(cols, column_for_type("bad_float", pg_oid_float8()));
+    cols = vec.push(cols, column_for_type("bad_bytea", pg_oid_bytea()));
+    cols = vec.push(cols, column_for_type("bad_uuid", pg_oid_uuid()));
+
+    let mut row_values: Vec[Option[String]] = vec.new_vec();
+    row_values = vec.push(row_values, Some("not-bool"));
+    row_values = vec.push(row_values, Some("12x"));
+    row_values = vec.push(row_values, Some("not-float"));
+    row_values = vec.push(row_values, Some("\\x0"));
+    row_values = vec.push(row_values, Some("bad-uuid"));
+
+    let rows = vec.vec_of(PgRow { values: row_values });
+    let raw = PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: rows,
+    };
+    let typed = result_to_typed(raw);
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+
+    let c0 = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c0_ok = match c0 {
+        Scalar(v) => match v {
+            Text(text) => string_equals(text, "not-bool"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c0_ok);
+
+    let c1 = match vec.get(row.values, 1) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c1_ok = match c1 {
+        Scalar(v) => match v {
+            Text(text) => string_equals(text, "12x"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c1_ok);
+
+    let c2 = match vec.get(row.values, 2) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c2_ok = match c2 {
+        Scalar(v) => match v {
+            Text(text) => string_equals(text, "not-float"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c2_ok);
+
+    let c3 = match vec.get(row.values, 3) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c3_ok = match c3 {
+        Scalar(v) => match v {
+            Text(text) => string_equals(text, "\\x0"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c3_ok);
+
+    let c4 = match vec.get(row.values, 4) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c4_ok = match c4 {
+        Scalar(v) => match v {
+            Text(text) => string_equals(text, "bad-uuid"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c4_ok);
+}
+
+#[test]
+fn test_ptype_004_binary_row_decoder_parses_supported_oids_and_safe_fallback() -> () {
+    let raw_bytea = bytes_from_values_or_empty(u8_values(vec.append(
+        vec.append(vec.vec_of(0), vec.vec_of(255)),
+        vec.append(vec.vec_of(16), vec.vec_of(42))
+    )));
+    let numeric_binary = bytes_from_values_or_empty(u8_values(vec.append(
+        vec.append(
+            vec.append(
+                vec.append(vec.vec_of(0), vec.vec_of(3)),
+                vec.append(vec.vec_of(0), vec.vec_of(1))
+            ),
+            vec.append(
+                vec.append(vec.vec_of(0), vec.vec_of(0)),
+                vec.append(vec.vec_of(0), vec.vec_of(4))
+            )
+        ),
+        vec.append(
+            vec.append(
+                vec.append(vec.vec_of(0), vec.vec_of(1)),
+                vec.append(vec.vec_of(9), vec.vec_of(41))
+            ),
+            vec.append(vec.vec_of(26), vec.vec_of(133))
+        )
+    )));
+    let timestamp_binary = bytes_from_values_or_empty(u8_values(vec.append(
+        vec.append(
+            vec.append(vec.vec_of(0), vec.vec_of(2)),
+            vec.append(vec.vec_of(234), vec.vec_of(93))
+        ),
+        vec.append(
+            vec.append(vec.vec_of(187), vec.vec_of(21)),
+            vec.append(vec.vec_of(19), vec.vec_of(64))
+        )
+    )));
+    let uuid_binary = bytes_from_values_or_empty(u8_values(vec.append(
+        vec.append(
+            vec.append(
+                vec.append(vec.vec_of(85), vec.vec_of(14)),
+                vec.append(vec.vec_of(132), vec.vec_of(0))
+            ),
+            vec.append(
+                vec.append(vec.vec_of(226), vec.vec_of(155)),
+                vec.append(vec.vec_of(65), vec.vec_of(212))
+            )
+        ),
+        vec.append(
+            vec.append(
+                vec.append(vec.vec_of(167), vec.vec_of(22)),
+                vec.append(vec.vec_of(68), vec.vec_of(102))
+            ),
+            vec.append(
+                vec.append(vec.vec_of(85), vec.vec_of(68)),
+                vec.append(vec.vec_of(0), vec.vec_of(0))
+            )
+        )
+    )));
+    let unsupported_int4_binary = bytes_from_values_or_empty(u8_values(vec.append(
+        vec.append(vec.vec_of(0), vec.vec_of(0)),
+        vec.append(vec.vec_of(0), vec.vec_of(42))
+    )));
+
+    let none_bytes: Option[Bytes] = None();
+    let cells = vec.append(
+        vec.append(
+            vec.append(
+                vec.append(vec.vec_of(Some(raw_bytea)), vec.vec_of(Some(numeric_binary))),
+                vec.vec_of(Some(timestamp_binary))
+            ),
+            vec.vec_of(Some(uuid_binary))
+        ),
+        vec.append(vec.vec_of(Some(unsupported_int4_binary)), vec.vec_of(none_bytes))
+    );
+    let payload = build_data_row_payload(cells);
+
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type_with_format("b", pg_oid_bytea(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("n", pg_oid_numeric(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("ts", pg_oid_timestamp(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("u", pg_oid_uuid(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("i", pg_oid_int4(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("m", pg_oid_text(), pg_format_binary()));
+
+    let parsed = parse_data_row_with_columns(payload, cols);
+    assert(expect_ok_bool(parsed));
+    let row = expect_ok_value(parsed, PgRow { values: vec.new_vec() });
+
+    let c0: Option[String] = match vec.get(row.values, 0) { Some(v) => v, None => None() };
+    let c0_ok = match c0 { Some(v) => string_equals(v, "\\x00ff102a"), None => false };
+    assert(c0_ok);
+
+    let c1: Option[String] = match vec.get(row.values, 1) { Some(v) => v, None => None() };
+    let c1_ok = match c1 { Some(v) => string_equals(v, "12345.6789"), None => false };
+    assert(c1_ok);
+
+    let c2: Option[String] = match vec.get(row.values, 2) { Some(v) => v, None => None() };
+    let c2_ok = match c2 { Some(v) => string_equals(v, "2026-01-02 03:04:05"), None => false };
+    assert(c2_ok);
+
+    let c3: Option[String] = match vec.get(row.values, 3) { Some(v) => v, None => None() };
+    let c3_ok = match c3 { Some(v) => string_equals(v, "550e8400-e29b-41d4-a716-446655440000"), None => false };
+    assert(c3_ok);
+
+    let c4: Option[String] = match vec.get(row.values, 4) { Some(v) => v, None => None() };
+    let c4_ok = match c4 { Some(v) => string_equals(v, "42"), None => false };
+    assert(c4_ok);
+
+    let c5: Option[String] = match vec.get(row.values, 5) { Some(v) => v, None => None() };
+    let c5_ok = match c5 {
+        Some(_) => false,
+        None => true,
+    };
+    assert(c5_ok);
+}
+
+#[test]
+fn test_ptype_004_binary_format_dispatch_decodes_supported_and_falls_back() -> () {
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type_with_format("b", pg_oid_bytea(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("n", pg_oid_numeric(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("ts", pg_oid_timestamp(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("u", pg_oid_uuid(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("i", pg_oid_int4(), pg_format_binary()));
+
+    let row_values = vec.append(
+        vec.append(
+            vec.append(
+                vec.append(vec.vec_of(Some("\\x00ff102a")), vec.vec_of(Some("12345.6789"))),
+                vec.vec_of(Some("2026-01-02 03:04:05"))
+            ),
+            vec.vec_of(Some("550e8400-e29b-41d4-a716-446655440000"))
+        ),
+        vec.vec_of(Some("\\x0000002a"))
+    );
+    let rows = vec.vec_of(PgRow { values: row_values });
+    let raw = PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: rows,
+    };
+
+    let typed = result_to_typed(raw);
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+
+    let expected_bytes = bytes_from_values_or_empty(u8_values(vec.append(
+        vec.append(vec.vec_of(0), vec.vec_of(255)),
+        vec.append(vec.vec_of(16), vec.vec_of(42))
+    )));
+
+    let c0 = match vec.get(row.values, 0) { Some(v) => v, None => value_from_text(None()) };
+    let c0_ok = match c0 {
+        Scalar(v) => match v {
+            Bytes(raw) => bytes_equal(raw, expected_bytes),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c0_ok);
+
+    let c1 = match vec.get(row.values, 1) { Some(v) => v, None => value_from_text(None()) };
+    let c1_ok = match c1 {
+        Scalar(v) => match v {
+            Numeric(text) => string_equals(text, "12345.6789"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c1_ok);
+
+    let c2 = match vec.get(row.values, 2) { Some(v) => v, None => value_from_text(None()) };
+    let c2_ok = match c2 {
+        Scalar(v) => match v {
+            Timestamp(text) => string_equals(text, "2026-01-02 03:04:05"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c2_ok);
+
+    let c3 = match vec.get(row.values, 3) { Some(v) => v, None => value_from_text(None()) };
+    let c3_ok = match c3 {
+        Scalar(v) => match v {
+            Uuid(text) => string_equals(text, "550e8400-e29b-41d4-a716-446655440000"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c3_ok);
+
+    let c4 = match vec.get(row.values, 4) { Some(v) => v, None => value_from_text(None()) };
+    let c4_ok = match c4 {
+        Scalar(v) => match v {
+            Text(text) => string_equals(text, "\\x0000002a"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c4_ok);
+}
+
+#[test]
+fn test_ptype_005_typed_bind_selects_explicit_formats_for_binary_and_text_families() -> () {
+    let raw_values: Vec[UInt8] = u8_values(vec.append(
+        vec.append(vec.vec_of(0), vec.vec_of(255)),
+        vec.append(vec.vec_of(16), vec.vec_of(42))
+    ));
+    let raw_bytes = match bytes.from_byte_values(raw_values) {
+        Ok(v) => v,
+        Err(_) => bytes.empty(),
+    };
+    let null_param: PgParam = DbNull();
+
+    let mut params: Vec[PgParam] = vec.new_vec();
+    params = vec.push(params, null_param);
+    params = vec.push(params, ParamBytes(raw_bytes));
+    params = vec.push(params, ParamJson("{\"k\":\"v\"}"));
+    params = vec.push(params, ParamJsonb("{\"n\":2}"));
+    params = vec.push(params, ParamUuid("550e8400-e29b-41d4-a716-446655440000"));
+    params = vec.push(params, ParamTimestamp("2026-01-02 03:04:05"));
+
+    let encoded = encode_bind_message_typed("", "ptype_005_stmt", params);
+    assert(expect_ok_bool(encoded));
+
+    let frame = expect_ok_value(encoded, bytes.empty());
+    assert(bind_frame_format_count(frame) == 6);
+    assert(bind_frame_format_code_at(frame, 0) == 0);
+    assert(bind_frame_format_code_at(frame, 1) == 1);
+    assert(bind_frame_format_code_at(frame, 2) == 1);
+    assert(bind_frame_format_code_at(frame, 3) == 1);
+    assert(bind_frame_format_code_at(frame, 4) == 1);
+    assert(bind_frame_format_code_at(frame, 5) == 1);
+
+    assert(bind_frame_param_length_at(frame, 0) == -1);
+    assert(bind_frame_param_length_at(frame, 1) == bytes.byte_len(raw_bytes));
+    assert(bytes_equal(bind_frame_param_bytes_at(frame, 1), raw_bytes));
+    assert(bind_frame_param_length_at(frame, 2) == string.len("{\"k\":\"v\"}"));
+    assert(bind_frame_param_length_at(frame, 3) == string.len("{\"n\":2}") + 1);
+    assert(bind_frame_param_length_at(frame, 4) == 16);
+    assert(bind_frame_param_length_at(frame, 5) == 8);
+
+    let json_param_ok = bytes_equal(bind_frame_param_bytes_at(frame, 2), bytes.from_string("{\"k\":\"v\"}"));
+    assert(json_param_ok);
+    let jsonb_prefix: Vec[UInt8] = u8_values(vec.vec_of(1));
+    let jsonb_param_bytes: Vec[UInt8] = vec.append(jsonb_prefix, bytes.to_byte_values(bytes.from_string("{\"n\":2}")));
+    let jsonb_param_expected = bytes_from_values_or_empty(jsonb_param_bytes);
+    let jsonb_param_ok = bytes_equal(bind_frame_param_bytes_at(frame, 3), jsonb_param_expected);
+    assert(jsonb_param_ok);
+}
+
+#[test]
+fn test_ptype_005_typed_bind_uses_implicit_text_formats_when_binary_absent() -> () {
+    let null_param: PgParam = DbNull();
+    let mut typed_params: Vec[PgParam] = vec.new_vec();
+    typed_params = vec.push(typed_params, null_param);
+    typed_params = vec.push(typed_params, ParamText("alpha"));
+    typed_params = vec.push(typed_params, ParamNumeric("12.34"));
+    typed_params = vec.push(typed_params, ParamMoney("$4.20"));
+
+    let mut compare_params: Vec[PgParam] = vec.new_vec();
+    compare_params = vec.push(compare_params, null_param);
+    compare_params = vec.push(compare_params, ParamText("alpha"));
+    compare_params = vec.push(compare_params, ParamNumeric("12.34"));
+    compare_params = vec.push(compare_params, ParamMoney("$4.20"));
+
+    let typed_encoded = encode_bind_message_typed("", "ptype_005_stmt_text_only", typed_params);
+    let legacy_encoded = encode_bind_message("", "ptype_005_stmt_text_only", params_to_text(compare_params));
+
+    assert(expect_ok_bool(typed_encoded));
+    assert(expect_ok_bool(legacy_encoded));
+
+    let typed_frame = expect_ok_value(typed_encoded, bytes.empty());
+    let legacy_frame = expect_ok_value(legacy_encoded, bytes.empty());
+    assert(bind_frame_format_count(typed_frame) == 0);
+    assert(bytes_equal(typed_frame, legacy_frame));
+}
+
+#[test]
+fn test_ptype_014_binary_decode_additional_scalar_families() -> () {
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type_with_format("b0", pg_oid_bool(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("b1", pg_oid_int4(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("b2", pg_oid_uuid(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("b3", pg_oid_date(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("b4", pg_oid_time(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("b5", pg_oid_jsonb(), pg_format_binary()));
+
+    let mut values: Vec[Option[String]] = vec.new_vec();
+    values = vec.push(values, Some("true"));
+    values = vec.push(values, Some("42"));
+    values = vec.push(values, Some("550e8400-e29b-41d4-a716-446655440000"));
+    values = vec.push(values, Some("2026-01-02"));
+    values = vec.push(values, Some("03:04:05"));
+    values = vec.push(values, Some("{\"k\":1}"));
+
+    let typed = result_to_typed(PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: vec.vec_of(PgRow { values: values }),
+    });
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+
+    let c0 = match vec.get(row.values, 0) { Some(v) => v, None => value_from_text(None()) };
+    let c0_ok = match c0 {
+        Scalar(v) => match v {
+            Bool(flag) => flag,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c0_ok);
+
+    let c1 = match vec.get(row.values, 1) { Some(v) => v, None => value_from_text(None()) };
+    let c1_ok = match c1 {
+        Scalar(v) => match v {
+            Int(num) => num == 42,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c1_ok);
+
+    let c2 = match vec.get(row.values, 2) { Some(v) => v, None => value_from_text(None()) };
+    let c2_ok = match c2 {
+        Scalar(v) => match v {
+            Uuid(text) => string_equals(text, "550e8400-e29b-41d4-a716-446655440000"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c2_ok);
+
+    let c3 = match vec.get(row.values, 3) { Some(v) => v, None => value_from_text(None()) };
+    let c3_ok = match c3 {
+        Scalar(v) => match v {
+            Date(text) => string_equals(text, "2026-01-02"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c3_ok);
+
+    let c4 = match vec.get(row.values, 4) { Some(v) => v, None => value_from_text(None()) };
+    let c4_ok = match c4 {
+        Scalar(v) => match v {
+            Time(text) => string_equals(text, "03:04:05"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c4_ok);
+
+    let c5 = match vec.get(row.values, 5) { Some(v) => v, None => value_from_text(None()) };
+    let c5_ok = match c5 {
+        Scalar(v) => match v {
+            Jsonb(text) => string.contains(text, "\"k\""),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c5_ok);
+}
+
+#[test]
+fn test_ptype_014_typed_bind_binary_formats_cover_more_scalar_params() -> () {
+    let mut params: Vec[PgParam] = vec.new_vec();
+    params = vec.push(params, ParamBool(true));
+    params = vec.push(params, ParamInt(7));
+    params = vec.push(params, ParamUuid("550e8400-e29b-41d4-a716-446655440000"));
+    params = vec.push(params, ParamJson("{\"k\":1}"));
+    params = vec.push(params, ParamJsonb("{\"n\":2}"));
+    params = vec.push(params, ParamInet("192.168.1.2"));
+    params = vec.push(params, ParamCidr("10.20.0.0/16"));
+    params = vec.push(params, ParamMacaddr("08:00:2b:01:02:03"));
+    params = vec.push(params, ParamDate("2026-01-02"));
+    params = vec.push(params, ParamTime("03:04:05"));
+    params = vec.push(params, ParamTimestamp("2026-01-02 03:04:05"));
+
+    let encoded = encode_bind_message_typed("", "ptype_014_stmt", params);
+    assert(expect_ok_bool(encoded));
+    let frame = expect_ok_value(encoded, bytes.empty());
+
+    assert(bind_frame_format_count(frame) == 11);
+    assert(bind_frame_format_code_at(frame, 0) == 1);
+    assert(bind_frame_format_code_at(frame, 1) == 1);
+    assert(bind_frame_format_code_at(frame, 2) == 1);
+    assert(bind_frame_format_code_at(frame, 3) == 1);
+    assert(bind_frame_format_code_at(frame, 4) == 1);
+    assert(bind_frame_format_code_at(frame, 5) == 1);
+    assert(bind_frame_format_code_at(frame, 6) == 1);
+    assert(bind_frame_format_code_at(frame, 7) == 1);
+    assert(bind_frame_format_code_at(frame, 8) == 1);
+    assert(bind_frame_format_code_at(frame, 9) == 1);
+    assert(bind_frame_format_code_at(frame, 10) == 1);
+}
+
+#[test]
+fn test_ptype_020_typed_bind_binary_temporal_and_network_payload_lengths() -> () {
+    let mut params: Vec[PgParam] = vec.new_vec();
+    params = vec.push(params, ParamDate("2026-01-02"));
+    params = vec.push(params, ParamTime("03:04:05"));
+    params = vec.push(params, ParamTimetz("03:04:05+05:30"));
+    params = vec.push(params, ParamTimestamp("2026-01-02 03:04:05"));
+    params = vec.push(params, ParamTimestamptz("2026-01-02 03:04:05+00"));
+    params = vec.push(params, ParamInet("192.168.1.2"));
+    params = vec.push(params, ParamCidr("10.20.0.0/16"));
+    params = vec.push(params, ParamMacaddr("08:00:2b:01:02:03"));
+
+    let encoded = encode_bind_message_typed("", "ptype_020_temporal_net_stmt", params);
+    assert(expect_ok_bool(encoded));
+    let frame = expect_ok_value(encoded, bytes.empty());
+
+    assert(bind_frame_format_count(frame) == 8);
+    assert(bind_frame_format_code_at(frame, 0) == 1);
+    assert(bind_frame_format_code_at(frame, 1) == 1);
+    assert(bind_frame_format_code_at(frame, 2) == 1);
+    assert(bind_frame_format_code_at(frame, 3) == 1);
+    assert(bind_frame_format_code_at(frame, 4) == 1);
+    assert(bind_frame_format_code_at(frame, 5) == 1);
+    assert(bind_frame_format_code_at(frame, 6) == 1);
+    assert(bind_frame_format_code_at(frame, 7) == 1);
+
+    assert(bind_frame_param_length_at(frame, 0) == 4);
+    assert(bind_frame_param_length_at(frame, 1) == 8);
+    assert(bind_frame_param_length_at(frame, 2) == 12);
+    assert(bind_frame_param_length_at(frame, 3) == 8);
+    assert(bind_frame_param_length_at(frame, 4) == 8);
+    assert(bind_frame_param_length_at(frame, 5) == 8);
+    assert(bind_frame_param_length_at(frame, 6) == 8);
+    assert(bind_frame_param_length_at(frame, 7) == 6);
+}
+
+#[test]
+fn test_ptype_020_invalid_typed_values_fall_back_to_text_format() -> () {
+    let mut params: Vec[PgParam] = vec.new_vec();
+    params = vec.push(params, ParamDate("not-a-date"));
+    params = vec.push(params, ParamTime("not-a-time"));
+    params = vec.push(params, ParamTimetz("bad-timetz"));
+    params = vec.push(params, ParamTimestamp("bad-timestamp"));
+    params = vec.push(params, ParamTimestamptz("bad-timestamptz"));
+    params = vec.push(params, ParamInet("999.999.999.999"));
+    params = vec.push(params, ParamCidr("10.0.0.1/99"));
+    params = vec.push(params, ParamMacaddr("bad:mac"));
+
+    let encoded = encode_bind_message_typed("", "ptype_020_fallback_stmt", params);
+    assert(expect_ok_bool(encoded));
+    let frame = expect_ok_value(encoded, bytes.empty());
+
+    assert(bind_frame_format_count(frame) == 0);
+    assert(bind_frame_param_length_at(frame, 0) == string.len("not-a-date"));
+    assert(bind_frame_param_length_at(frame, 1) == string.len("not-a-time"));
+    assert(bind_frame_param_length_at(frame, 2) == string.len("bad-timetz"));
+    assert(bind_frame_param_length_at(frame, 3) == string.len("bad-timestamp"));
+    assert(bind_frame_param_length_at(frame, 4) == string.len("bad-timestamptz"));
+    assert(bind_frame_param_length_at(frame, 5) == string.len("999.999.999.999"));
+    assert(bind_frame_param_length_at(frame, 6) == string.len("10.0.0.1/99"));
+    assert(bind_frame_param_length_at(frame, 7) == string.len("bad:mac"));
+}
+
+#[test]
+fn test_ptype_020_typed_bind_binary_range_array_and_geometry_payload_lengths() -> () {
+    let int4_range = PgRange {
+        empty: false,
+        lower: Inclusive("1"),
+        upper: Exclusive("10"),
+    };
+    let ts_range = PgRange {
+        empty: false,
+        lower: Inclusive("2026-01-02 03:04:05"),
+        upper: Exclusive("2026-01-03 03:04:05"),
+    };
+    let mr = vec.append(vec.vec_of(int4_range), vec.vec_of(PgRange {
+        empty: false,
+        lower: Inclusive("20"),
+        upper: Exclusive("30"),
+    }));
+
+    let mut text_arr: Vec[Option[String]] = vec.new_vec();
+    text_arr = vec.push(text_arr, Some("alpha"));
+    text_arr = vec.push(text_arr, None());
+    text_arr = vec.push(text_arr, Some("beta"));
+
+    let mut int_arr: Vec[Option[Int]] = vec.new_vec();
+    int_arr = vec.push(int_arr, Some(1));
+    int_arr = vec.push(int_arr, None());
+    int_arr = vec.push(int_arr, Some(2));
+
+    let mut text_arr_2d: Vec[Vec[Option[String]]] = vec.new_vec();
+    let none_text: Option[String] = None();
+    text_arr_2d = vec.push(text_arr_2d, vec.append(vec.vec_of(Some("a")), vec.vec_of(none_text)));
+    text_arr_2d = vec.push(text_arr_2d, vec.append(vec.vec_of(Some("b")), vec.vec_of(Some("cc"))));
+
+    let mut int_arr_2d: Vec[Vec[Option[Int]]] = vec.new_vec();
+    let none_int: Option[Int] = None();
+    int_arr_2d = vec.push(int_arr_2d, vec.append(vec.vec_of(Some(1)), vec.vec_of(none_int)));
+    int_arr_2d = vec.push(int_arr_2d, vec.append(vec.vec_of(Some(2)), vec.vec_of(Some(3))));
+
+    let path_points = vec.append(
+        vec.append(vec.vec_of(PgPoint { x: 1.0, y: 2.0 }), vec.vec_of(PgPoint { x: 3.0, y: 4.0 })),
+        vec.vec_of(PgPoint { x: 5.0, y: 6.0 })
+    );
+
+    let mut params: Vec[PgParam] = vec.new_vec();
+    params = vec.push(params, ParamInt4Range(int4_range));
+    params = vec.push(params, ParamTsRange(ts_range));
+    params = vec.push(params, ParamInt4MultiRange(mr));
+    params = vec.push(params, ParamTextArray(text_arr));
+    params = vec.push(params, ParamIntArray(int_arr));
+    params = vec.push(params, ParamTextArray2D(text_arr_2d));
+    params = vec.push(params, ParamIntArray2D(int_arr_2d));
+    params = vec.push(params, ParamPoint(PgPoint { x: 1.0, y: 2.0 }));
+    params = vec.push(params, ParamLine(PgLine { a: 1.0, b: 0.0 - 1.0, c: 0.0 }));
+    params = vec.push(params, ParamPath(PgPath { closed: true, points: path_points }));
+    params = vec.push(params, ParamPolygon(PgPolygon {
+        points: vec.append(
+            vec.append(vec.vec_of(PgPoint { x: 1.0, y: 2.0 }), vec.vec_of(PgPoint { x: 3.0, y: 4.0 })),
+            vec.vec_of(PgPoint { x: 5.0, y: 6.0 })
+        ),
+    }));
+    params = vec.push(params, ParamCircle(PgCircle {
+        center: PgPoint { x: 1.0, y: 2.0 },
+        radius: 3.0,
+    }));
+
+    let encoded = encode_bind_message_typed("", "ptype_020_range_arr_geom_stmt", params);
+    assert(expect_ok_bool(encoded));
+    let frame = expect_ok_value(encoded, bytes.empty());
+
+    assert(bind_frame_format_count(frame) == 12);
+    assert(bind_frame_param_length_at(frame, 0) == 17);
+    assert(bind_frame_param_length_at(frame, 1) == 25);
+    assert(bind_frame_param_length_at(frame, 2) == 46);
+    assert(bind_frame_param_length_at(frame, 3) == 41);
+    assert(bind_frame_param_length_at(frame, 4) == 40);
+    assert(bind_frame_param_length_at(frame, 5) == 48);
+    assert(bind_frame_param_length_at(frame, 6) == 56);
+    assert(bind_frame_param_length_at(frame, 7) == 16);
+    assert(bind_frame_param_length_at(frame, 8) == 24);
+    assert(bind_frame_param_length_at(frame, 9) == 53);
+    assert(bind_frame_param_length_at(frame, 10) == 52);
+    assert(bind_frame_param_length_at(frame, 11) == 24);
+}
+
+#[test]
+fn test_ptype_020_numeric_range_and_array_stay_text_fallback() -> () {
+    let num_range = PgRange {
+        empty: false,
+        lower: Inclusive("1.25"),
+        upper: Exclusive("9.50"),
+    };
+    let num_values = vec.append(vec.vec_of(Some("1.5")), vec.vec_of(Some("2.5")));
+
+    let params = vec.append(vec.vec_of(ParamNumRange(num_range)), vec.vec_of(ParamNumericArray(num_values)));
+    let encoded = encode_bind_message_typed("", "ptype_020_numeric_text_stmt", params);
+    assert(expect_ok_bool(encoded));
+    let frame = expect_ok_value(encoded, bytes.empty());
+
+    assert(bind_frame_format_count(frame) == 0);
+    assert(bind_frame_param_length_at(frame, 0) > 0);
+    assert(bind_frame_param_length_at(frame, 1) > 0);
+}
+
+#[test]
+fn test_ptype_014_binary_decode_network_and_range_families() -> () {
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type_with_format("c0", pg_oid_inet(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("c1", pg_oid_cidr(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("c2", pg_oid_macaddr(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("c3", pg_oid_int4_range(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("c4", pg_oid_int8_range(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("c5", pg_oid_int4_multirange(), pg_format_binary()));
+
+    let mut values: Vec[Option[String]] = vec.new_vec();
+    values = vec.push(values, Some("192.168.1.2"));
+    values = vec.push(values, Some("10.20.0.0/16"));
+    values = vec.push(values, Some("08:00:2b:01:02:03"));
+    values = vec.push(values, Some("[1,10)"));
+    values = vec.push(values, Some("empty"));
+    values = vec.push(values, Some("{[1,2),empty,(3,)}"));
+
+    let typed = result_to_typed(PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: vec.vec_of(PgRow { values: values }),
+    });
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+
+    let c0 = match vec.get(row.values, 0) { Some(v) => v, None => value_from_text(None()) };
+    let c0_ok = match c0 {
+        Scalar(v) => match v {
+            Inet(text) => string_equals(text, "192.168.1.2"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c0_ok);
+
+    let c1 = match vec.get(row.values, 1) { Some(v) => v, None => value_from_text(None()) };
+    let c1_ok = match c1 {
+        Scalar(v) => match v {
+            Cidr(text) => string_equals(text, "10.20.0.0/16"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c1_ok);
+
+    let c2 = match vec.get(row.values, 2) { Some(v) => v, None => value_from_text(None()) };
+    let c2_ok = match c2 {
+        Scalar(v) => match v {
+            Macaddr(text) => string_equals(text, "08:00:2b:01:02:03"),
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c2_ok);
+
+    let c3 = match vec.get(row.values, 3) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_int4_range_1_10(c3));
+    let c4 = match vec.get(row.values, 4) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_empty_int8_range(c4));
+    let c5 = match vec.get(row.values, 5) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_int4_multirange_shape(c5));
+}
+
+#[test]
+fn test_ptype_014_binary_decode_array_and_geometry_families() -> () {
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type_with_format("c0", pg_oid_text_array(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("c1", pg_oid_int4_array(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("c2", pg_oid_point(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("c3", pg_oid_line(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("c4", pg_oid_lseg(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("c5", pg_oid_box(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("c6", pg_oid_path(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("c7", pg_oid_polygon(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("c8", pg_oid_circle(), pg_format_binary()));
+
+    let mut values: Vec[Option[String]] = vec.new_vec();
+    values = vec.push(values, Some("{\"alpha\",NULL}"));
+    values = vec.push(values, Some("{1,NULL,3}"));
+    values = vec.push(values, Some("(1,2)"));
+    values = vec.push(values, Some("{1,-1,0}"));
+    values = vec.push(values, Some("[(1,2),(3,4)]"));
+    values = vec.push(values, Some("(3,4),(1,2)"));
+    values = vec.push(values, Some("[(1,2),(3,4),(5,6)]"));
+    values = vec.push(values, Some("((1,2),(3,4),(5,6))"));
+    values = vec.push(values, Some("<(1,2),3>"));
+
+    let typed = result_to_typed(PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: vec.vec_of(PgRow { values: values }),
+    });
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+
+    let c0 = match vec.get(row.values, 0) { Some(v) => v, None => value_from_text(None()) };
+    let c0_ok = match c0 {
+        Scalar(v) => match v {
+            TextArray(items) => items.len == 2,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c0_ok);
+
+    let c1 = match vec.get(row.values, 1) { Some(v) => v, None => value_from_text(None()) };
+    let c1_ok = match c1 {
+        Scalar(v) => match v {
+            IntArray(items) => items.len == 3,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c1_ok);
+
+    let c2 = match vec.get(row.values, 2) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_point_1_2(c2));
+    let c3 = match vec.get(row.values, 3) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_line_1_neg1_0(c3));
+    let c4 = match vec.get(row.values, 4) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_lseg_1_2_to_3_4(c4));
+    let c5 = match vec.get(row.values, 5) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_box_with_two_points(c5));
+    let c6 = match vec.get(row.values, 6) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_open_path_three_points(c6));
+    let c7 = match vec.get(row.values, 7) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_polygon_three_points(c7));
+    let c8 = match vec.get(row.values, 8) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_circle_center_1_2_radius_3(c8));
+}
+
+#[test]
+fn test_ptype_015_typed_result_bridge_preserves_string_compatibility() -> () {
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type("b", pg_oid_bool()));
+    cols = vec.push(cols, column_for_type("i", pg_oid_int4()));
+    cols = vec.push(cols, column_for_type("t", pg_oid_text()));
+    cols = vec.push(cols, column_for_type("j", pg_oid_jsonb()));
+    cols = vec.push(cols, column_for_type("m", pg_oid_text()));
+
+    let mut typed_values: Vec[PgValue] = vec.new_vec();
+    typed_values = vec.push(typed_values, Scalar(Bool(true)));
+    typed_values = vec.push(typed_values, Scalar(Int(42)));
+    typed_values = vec.push(typed_values, Scalar(Text("hello")));
+    typed_values = vec.push(typed_values, Scalar(Jsonb("{\"n\":2}")));
+    let null_value: PgValue = DbNull();
+    typed_values = vec.push(typed_values, null_value);
+
+    let typed = PgTypedResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: vec.vec_of(PgTypedRow { values: typed_values }),
+    };
+    let raw = typed_result_to_result(typed);
+    let row = match vec.get(raw.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+
+    let c0: Option[String] = match vec.get(row.values, 0) { Some(v) => v, None => None() };
+    assert(match c0 { Some(v) => string_equals(v, "true"), None => false });
+    let c1: Option[String] = match vec.get(row.values, 1) { Some(v) => v, None => None() };
+    assert(match c1 { Some(v) => string_equals(v, "42"), None => false });
+    let c2: Option[String] = match vec.get(row.values, 2) { Some(v) => v, None => None() };
+    assert(match c2 { Some(v) => string_equals(v, "hello"), None => false });
+    let c3: Option[String] = match vec.get(row.values, 3) { Some(v) => v, None => None() };
+    assert(match c3 { Some(v) => string_equals(v, "{\"n\":2}"), None => false });
+    let c4: Option[String] = match vec.get(row.values, 4) { Some(v) => v, None => Some("x") };
+    assert(match c4 { Some(_) => false, None => true });
+
+    let typed_back = result_to_typed(raw);
+    let back_row = match vec.get(typed_back.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+    let b0 = match vec.get(back_row.values, 0) { Some(v) => v, None => value_from_text(None()) };
+    assert(match b0 {
+        Scalar(v) => match v {
+            Bool(flag) => flag,
+            _ => false,
+        },
+        _ => false,
+    });
+    let b1 = match vec.get(back_row.values, 1) { Some(v) => v, None => value_from_text(None()) };
+    assert(match b1 {
+        Scalar(v) => match v {
+            Int(num) => num == 42,
+            _ => false,
+        },
+        _ => false,
+    });
+    let b3 = match vec.get(back_row.values, 3) { Some(v) => v, None => value_from_text(None()) };
+    assert(match b3 {
+        Scalar(v) => match v {
+            Jsonb(text) => string.contains(text, "\"n\""),
+            _ => false,
+        },
+        _ => false,
+    });
+}
+
+fn ptype_016_builtin_oids() -> Vec[Int] {
+    let mut out: Vec[Int] = vec.new_vec();
+    out = vec.push(out, pg_oid_bool());
+    out = vec.push(out, pg_oid_bytea());
+    out = vec.push(out, pg_oid_int4());
+    out = vec.push(out, pg_oid_text());
+    out = vec.push(out, pg_oid_float8());
+    out = vec.push(out, pg_oid_money());
+    out = vec.push(out, pg_oid_macaddr());
+    out = vec.push(out, pg_oid_inet());
+    out = vec.push(out, pg_oid_cidr());
+    out = vec.push(out, pg_oid_xml());
+    out = vec.push(out, pg_oid_json());
+    out = vec.push(out, pg_oid_numeric());
+    out = vec.push(out, pg_oid_uuid());
+    out = vec.push(out, pg_oid_jsonb());
+    out = vec.push(out, pg_oid_date());
+    out = vec.push(out, pg_oid_time());
+    out = vec.push(out, pg_oid_timetz());
+    out = vec.push(out, pg_oid_interval());
+    out = vec.push(out, pg_oid_timestamp());
+    out = vec.push(out, pg_oid_timestamptz());
+    out = vec.push(out, pg_oid_bit());
+    out = vec.push(out, pg_oid_varbit());
+    out = vec.push(out, pg_oid_tsvector());
+    out = vec.push(out, pg_oid_tsquery());
+
+    out = vec.push(out, pg_oid_text_array());
+    out = vec.push(out, pg_oid_int4_array());
+    out = vec.push(out, pg_oid_uuid_array());
+    out = vec.push(out, pg_oid_timestamp_array());
+    out = vec.push(out, pg_oid_jsonb_array());
+
+    out = vec.push(out, pg_oid_int4_range());
+    out = vec.push(out, pg_oid_int8_range());
+    out = vec.push(out, pg_oid_num_range());
+    out = vec.push(out, pg_oid_ts_range());
+    out = vec.push(out, pg_oid_tstz_range());
+    out = vec.push(out, pg_oid_date_range());
+    out = vec.push(out, pg_oid_int4_multirange());
+    out = vec.push(out, pg_oid_int8_multirange());
+    out = vec.push(out, pg_oid_num_multirange());
+    out = vec.push(out, pg_oid_ts_multirange());
+    out = vec.push(out, pg_oid_tstz_multirange());
+    out = vec.push(out, pg_oid_date_multirange());
+
+    out = vec.push(out, pg_oid_point());
+    out = vec.push(out, pg_oid_line());
+    out = vec.push(out, pg_oid_lseg());
+    out = vec.push(out, pg_oid_box());
+    out = vec.push(out, pg_oid_path());
+    out = vec.push(out, pg_oid_polygon());
+    out = vec.push(out, pg_oid_circle());
+    out
+}
+
+fn ptype_016_binary_supported_oids() -> Vec[Int] {
+    let mut out: Vec[Int] = vec.new_vec();
+    out = vec.push(out, pg_oid_bool());
+    out = vec.push(out, pg_oid_bytea());
+    out = vec.push(out, pg_oid_int4());
+    out = vec.push(out, pg_oid_text_array());
+    out = vec.push(out, pg_oid_int4_array());
+    out = vec.push(out, pg_oid_uuid_array());
+    out = vec.push(out, pg_oid_timestamp_array());
+    out = vec.push(out, pg_oid_jsonb_array());
+    out = vec.push(out, pg_oid_numeric());
+    out = vec.push(out, pg_oid_json());
+    out = vec.push(out, pg_oid_jsonb());
+    out = vec.push(out, pg_oid_uuid());
+    out = vec.push(out, pg_oid_date());
+    out = vec.push(out, pg_oid_time());
+    out = vec.push(out, pg_oid_timetz());
+    out = vec.push(out, pg_oid_timestamp());
+    out = vec.push(out, pg_oid_timestamptz());
+    out = vec.push(out, pg_oid_inet());
+    out = vec.push(out, pg_oid_cidr());
+    out = vec.push(out, pg_oid_macaddr());
+
+    out = vec.push(out, pg_oid_int4_range());
+    out = vec.push(out, pg_oid_int8_range());
+    out = vec.push(out, pg_oid_num_range());
+    out = vec.push(out, pg_oid_ts_range());
+    out = vec.push(out, pg_oid_tstz_range());
+    out = vec.push(out, pg_oid_date_range());
+    out = vec.push(out, pg_oid_int4_multirange());
+    out = vec.push(out, pg_oid_int8_multirange());
+    out = vec.push(out, pg_oid_num_multirange());
+    out = vec.push(out, pg_oid_ts_multirange());
+    out = vec.push(out, pg_oid_tstz_multirange());
+    out = vec.push(out, pg_oid_date_multirange());
+    out = vec.push(out, pg_oid_point());
+    out = vec.push(out, pg_oid_line());
+    out = vec.push(out, pg_oid_lseg());
+    out = vec.push(out, pg_oid_box());
+    out = vec.push(out, pg_oid_path());
+    out = vec.push(out, pg_oid_polygon());
+    out = vec.push(out, pg_oid_circle());
+    out
+}
+
+fn ptype_016_text_only_oids() -> Vec[Int] {
+    let mut out: Vec[Int] = vec.new_vec();
+    out = vec.push(out, pg_oid_text());
+    out = vec.push(out, pg_oid_float8());
+    out = vec.push(out, pg_oid_money());
+    out = vec.push(out, pg_oid_xml());
+    out = vec.push(out, pg_oid_interval());
+    out = vec.push(out, pg_oid_bit());
+    out = vec.push(out, pg_oid_varbit());
+    out = vec.push(out, pg_oid_tsvector());
+    out = vec.push(out, pg_oid_tsquery());
+    out
+}
+
+fn ptype_016_oid_matrix_matches(oids: Vec[Int], expect_binary: Bool) -> Bool {
+    let mut ok = true;
+    let mut i = 0;
+    while i < oids.len && ok {
+        let oid = match vec.get(oids, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        let has_name = string.len(pg_type_name_for_oid(oid)) > 0;
+        let can_text = pg_can_decode_builtin_by_oid_and_format(oid, pg_format_text());
+        let can_binary = pg_can_decode_builtin_by_oid_and_format(oid, pg_format_binary());
+        let is_builtin = pg_is_builtin_type_oid(oid);
+        if !is_builtin || !has_name || !can_text {
+            ok = false;
+        } else if expect_binary && !can_binary {
+            ok = false;
+        } else if !expect_binary && can_binary {
+            ok = false;
+        } else {
+            ok = ok;
+        };
+        i = i + 1;
+    };
+    ok
+}
+
+#[test]
+fn test_ptype_016_oid_family_counts_remain_stable() -> () {
+    let oids = ptype_016_builtin_oids();
+    assert(oids.len == 48);
+
+    let mut scalar_count = 0;
+    let mut array_count = 0;
+    let mut range_count = 0;
+    let mut geometry_count = 0;
+    let mut unknown_count = 0;
+    let mut i = 0;
+    while i < oids.len {
+        let oid = match vec.get(oids, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        let family = pg_oid_codec_family(oid);
+        let is_scalar = match family {
+            OidCodecScalar() => true,
+            _ => false,
+        };
+        let is_array = match family {
+            OidCodecArray() => true,
+            _ => false,
+        };
+        let is_range = match family {
+            OidCodecRange() => true,
+            _ => false,
+        };
+        let is_geometry = match family {
+            OidCodecGeometry() => true,
+            _ => false,
+        };
+        if is_scalar {
+            scalar_count = scalar_count + 1;
+        } else if is_array {
+            array_count = array_count + 1;
+        } else if is_range {
+            range_count = range_count + 1;
+        } else if is_geometry {
+            geometry_count = geometry_count + 1;
+        } else {
+            unknown_count = unknown_count + 1;
+        };
+        i = i + 1;
+    };
+
+    assert(scalar_count == 24);
+    assert(array_count == 5);
+    assert(range_count == 12);
+    assert(geometry_count == 7);
+    assert(unknown_count == 0);
+}
+
+#[test]
+fn test_ptype_016_oid_text_binary_support_matrix_is_strict() -> () {
+    let binary_oids = ptype_016_binary_supported_oids();
+    let text_only_oids = ptype_016_text_only_oids();
+
+    assert(binary_oids.len == 39);
+    assert(text_only_oids.len == 9);
+    assert(ptype_016_oid_matrix_matches(binary_oids, true));
+    assert(ptype_016_oid_matrix_matches(text_only_oids, false));
+
+    assert(!pg_can_decode_builtin_by_oid_and_format(999999, pg_format_text()));
+    assert(!pg_can_decode_builtin_by_oid_and_format(999999, pg_format_binary()));
+}
+
+#[test]
+fn test_ptype_016_family_decode_matrix_for_text_vs_binary_modes() -> () {
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type_with_format("scalar_text", pg_oid_bool(), pg_format_text()));
+    cols = vec.push(cols, column_for_type_with_format("scalar_binary", pg_oid_bool(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("array_text", pg_oid_text_array(), pg_format_text()));
+    cols = vec.push(cols, column_for_type_with_format("array_binary", pg_oid_text_array(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("range_text", pg_oid_int4_range(), pg_format_text()));
+    cols = vec.push(cols, column_for_type_with_format("range_binary", pg_oid_int4_range(), pg_format_binary()));
+    cols = vec.push(cols, column_for_type_with_format("geom_text", pg_oid_point(), pg_format_text()));
+    cols = vec.push(cols, column_for_type_with_format("geom_binary", pg_oid_point(), pg_format_binary()));
+
+    let mut values: Vec[Option[String]] = vec.new_vec();
+    values = vec.push(values, Some("true"));
+    values = vec.push(values, Some("true"));
+    values = vec.push(values, Some("{\"alpha\",NULL}"));
+    values = vec.push(values, Some("{\"alpha\",NULL}"));
+    values = vec.push(values, Some("[1,10)"));
+    values = vec.push(values, Some("[1,10)"));
+    values = vec.push(values, Some("(1,2)"));
+    values = vec.push(values, Some("(1,2)"));
+
+    let typed = result_to_typed(PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: vec.vec_of(PgRow { values: values }),
+    });
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+
+    let c0 = match vec.get(row.values, 0) { Some(v) => v, None => value_from_text(None()) };
+    let c0_ok = match c0 {
+        Scalar(v) => match v {
+            Bool(flag) => flag,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c0_ok);
+
+    let c1 = match vec.get(row.values, 1) { Some(v) => v, None => value_from_text(None()) };
+    let c1_ok = match c1 {
+        Scalar(v) => match v {
+            Bool(flag) => flag,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c1_ok);
+
+    let c2 = match vec.get(row.values, 2) { Some(v) => v, None => value_from_text(None()) };
+    let c2_ok = match c2 {
+        Scalar(v) => match v {
+            TextArray(items) => items.len == 2,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c2_ok);
+
+    let c3 = match vec.get(row.values, 3) { Some(v) => v, None => value_from_text(None()) };
+    let c3_ok = match c3 {
+        Scalar(v) => match v {
+            TextArray(items) => items.len == 2,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c3_ok);
+
+    let c4 = match vec.get(row.values, 4) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_int4_range_1_10(c4));
+    let c5 = match vec.get(row.values, 5) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_int4_range_1_10(c5));
+    let c6 = match vec.get(row.values, 6) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_point_1_2(c6));
+    let c7 = match vec.get(row.values, 7) { Some(v) => v, None => value_from_text(None()) };
+    assert(value_is_point_1_2(c7));
+}
+
+fn ptype_006_fixture_row() -> PgTypedRow {
+    let sample_bytes = bytes_from_values_or_empty(u8_values(vec.append(vec.vec_of(0), vec.vec_of(255))));
+    let mut values: Vec[PgValue] = vec.new_vec();
+    values = vec.push(values, Scalar(Bool(true)));
+    values = vec.push(values, Scalar(Int(42)));
+    values = vec.push(values, Scalar(Float(3.5)));
+    values = vec.push(values, Scalar(Numeric("123.45")));
+    values = vec.push(values, Scalar(Text("hello")));
+    values = vec.push(values, Scalar(Bytes(sample_bytes)));
+    values = vec.push(values, Scalar(Json("{\"k\":1}")));
+    values = vec.push(values, Scalar(Jsonb("{\"k\":2}")));
+    values = vec.push(values, Scalar(Uuid("550e8400-e29b-41d4-a716-446655440000")));
+    values = vec.push(values, Scalar(Date("2026-01-02")));
+    values = vec.push(values, Scalar(Time("03:04:05")));
+    values = vec.push(values, Scalar(Timestamp("2026-01-02 03:04:05")));
+    values = vec.push(values, Scalar(Timestamptz("2026-01-02 03:04:05+00")));
+    let null_value: PgValue = DbNull();
+    values = vec.push(values, null_value);
+    PgTypedRow {
+        values: values,
+    }
+}
+
+fn ptype_006_fixture_result() -> PgTypedResult {
+    PgTypedResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: empty_columns(),
+        rows: vec.vec_of(ptype_006_fixture_row()),
+    }
+}
+
+#[test]
+fn test_ptype_006_typed_row_access_helpers_success_paths() -> () {
+    let row_raw = typed_result_row_at(ptype_006_fixture_result(), 0);
+    assert(expect_ok_bool(row_raw));
+    let row = match row_raw {
+        Ok(v) => v,
+        Err(_) => empty_typed_row(),
+    };
+
+    let value_ok = match typed_row_value_at(row, 0) {
+        Ok(value) => match value {
+            Scalar(scalar) => match scalar {
+                Bool(v) => v,
+                _ => false,
+            },
+            _ => false,
+        },
+        Err(_) => false,
+    };
+    assert(value_ok);
+
+    let bool_ok = match typed_row_get_bool(row, 0) {
+        Ok(v) => v,
+        Err(_) => false,
+    };
+    assert(bool_ok);
+
+    let int_ok = match typed_row_get_int(row, 1) {
+        Ok(v) => v == 42,
+        Err(_) => false,
+    };
+    assert(int_ok);
+
+    let float_ok = match typed_row_get_float(row, 2) {
+        Ok(v) => string_equals(string.float_to_string(v), "3.5"),
+        Err(_) => false,
+    };
+    assert(float_ok);
+
+    let numeric_ok = match typed_row_get_numeric(row, 3) {
+        Ok(v) => string_equals(v, "123.45"),
+        Err(_) => false,
+    };
+    assert(numeric_ok);
+
+    let text_ok = match typed_row_get_text(row, 4) {
+        Ok(v) => string_equals(v, "hello"),
+        Err(_) => false,
+    };
+    assert(text_ok);
+
+    let bytes_ok = match typed_row_get_bytes(row, 5) {
+        Ok(v) => bytes_equal(v, bytes_from_values_or_empty(u8_values(vec.append(vec.vec_of(0), vec.vec_of(255))))),
+        Err(_) => false,
+    };
+    assert(bytes_ok);
+
+    let json_ok = match typed_row_get_json(row, 6) {
+        Ok(v) => string_equals(v, "{\"k\":1}"),
+        Err(_) => false,
+    };
+    assert(json_ok);
+
+    let jsonb_ok = match typed_row_get_jsonb(row, 7) {
+        Ok(v) => string_equals(v, "{\"k\":2}"),
+        Err(_) => false,
+    };
+    assert(jsonb_ok);
+
+    let uuid_ok = match typed_row_get_uuid(row, 8) {
+        Ok(v) => string_equals(v, "550e8400-e29b-41d4-a716-446655440000"),
+        Err(_) => false,
+    };
+    assert(uuid_ok);
+
+    let date_ok = match typed_row_get_date(row, 9) {
+        Ok(v) => string_equals(v, "2026-01-02"),
+        Err(_) => false,
+    };
+    assert(date_ok);
+
+    let time_ok = match typed_row_get_time(row, 10) {
+        Ok(v) => string_equals(v, "03:04:05"),
+        Err(_) => false,
+    };
+    assert(time_ok);
+
+    let timestamp_ok = match typed_row_get_timestamp(row, 11) {
+        Ok(v) => string_equals(v, "2026-01-02 03:04:05"),
+        Err(_) => false,
+    };
+    assert(timestamp_ok);
+
+    let timestamptz_ok = match typed_row_get_timestamptz(row, 12) {
+        Ok(v) => string_equals(v, "2026-01-02 03:04:05+00"),
+        Err(_) => false,
+    };
+    assert(timestamptz_ok);
+}
+
+#[test]
+fn test_ptype_006_typed_row_access_helpers_failure_paths() -> () {
+    let row = ptype_006_fixture_row();
+
+    let row_oob_ok = match typed_result_row_at(ptype_006_fixture_result(), 99) {
+        Ok(_) => false,
+        Err(err) => string.contains(err, "row index out of bounds"),
+    };
+    assert(row_oob_ok);
+
+    let col_oob_ok = match typed_row_value_at(row, 99) {
+        Ok(_) => false,
+        Err(err) => string.contains(err, "column index out of bounds"),
+    };
+    assert(col_oob_ok);
+
+    let getter_oob_ok = match typed_row_get_bool(row, -1) {
+        Ok(_) => false,
+        Err(err) => string.contains(err, "column index out of bounds"),
+    };
+    assert(getter_oob_ok);
+
+    let null_ok = match typed_row_get_text(row, 13) {
+        Ok(_) => false,
+        Err(err) => string_equals(err, "value is NULL"),
+    };
+    assert(null_ok);
+
+    let mismatch_ok = match typed_row_get_int(row, 0) {
+        Ok(_) => false,
+        Err(err) => string.contains(err, "expected int") && string.contains(err, "bool"),
+    };
+    assert(mismatch_ok);
+}
+
+#[test]
+fn test_ptype_007_param_type_oids_for_params_infers_and_keeps_unresolved_as_zero() -> () {
+    let null_param: PgParam = DbNull();
+    let mut params: Vec[PgParam] = vec.new_vec();
+    params = vec.push(params, ParamInt(7));
+    params = vec.push(params, null_param);
+    params = vec.push(params, ParamEnum("active"));
+    params = vec.push(params, ParamJsonb("{\"n\":2}"));
+
+    let oids = param_type_oids_for_params(params);
+    assert(oids.len == 4);
+    assert(match vec.get(oids, 0) { Some(v) => v, None => -1 } == pg_oid_int4());
+    assert(match vec.get(oids, 1) { Some(v) => v, None => -1 } == 0);
+    assert(match vec.get(oids, 2) { Some(v) => v, None => -1 } == 0);
+    assert(match vec.get(oids, 3) { Some(v) => v, None => -1 } == pg_oid_jsonb());
+}
+
+#[test]
+fn test_ptype_007_param_type_oids_with_hints_overrides_and_extends() -> () {
+    let null_param: PgParam = DbNull();
+    let mut params: Vec[PgParam] = vec.new_vec();
+    params = vec.push(params, ParamInt(11));
+    params = vec.push(params, ParamJsonb("{\"k\":1}"));
+    params = vec.push(params, null_param);
+
+    let mut hints: Vec[Int] = vec.new_vec();
+    hints = vec.push(hints, pg_oid_text());
+    hints = vec.push(hints, -1);
+    hints = vec.push(hints, pg_oid_uuid());
+    hints = vec.push(hints, pg_oid_bool());
+
+    let oids = param_type_oids_with_hints(params, hints);
+    assert(oids.len == 4);
+    assert(match vec.get(oids, 0) { Some(v) => v, None => -1 } == pg_oid_text());
+    assert(match vec.get(oids, 1) { Some(v) => v, None => -1 } == pg_oid_jsonb());
+    assert(match vec.get(oids, 2) { Some(v) => v, None => -1 } == pg_oid_uuid());
+    assert(match vec.get(oids, 3) { Some(v) => v, None => -1 } == pg_oid_bool());
+}
+
+#[test]
+fn test_ptype_007_param_type_oids_with_hints_null_heavy_params() -> () {
+    let null_param: PgParam = DbNull();
+    let mut params: Vec[PgParam] = vec.new_vec();
+    params = vec.push(params, null_param);
+    params = vec.push(params, null_param);
+    params = vec.push(params, null_param);
+
+    let mut hints: Vec[Int] = vec.new_vec();
+    hints = vec.push(hints, 0);
+    hints = vec.push(hints, 0);
+    hints = vec.push(hints, pg_oid_numeric());
+    hints = vec.push(hints, 0);
+    hints = vec.push(hints, pg_oid_timestamp());
+
+    let oids = param_type_oids_with_hints(params, hints);
+    assert(oids.len == 5);
+    assert(match vec.get(oids, 0) { Some(v) => v, None => -1 } == 0);
+    assert(match vec.get(oids, 1) { Some(v) => v, None => -1 } == 0);
+    assert(match vec.get(oids, 2) { Some(v) => v, None => -1 } == pg_oid_numeric());
+    assert(match vec.get(oids, 3) { Some(v) => v, None => -1 } == 0);
+    assert(match vec.get(oids, 4) { Some(v) => v, None => -1 } == pg_oid_timestamp());
+}
+
+#[test]
+fn test_ptype_009_array_param_to_text_literals() -> () {
+    let mut text_values: Vec[Option[String]] = vec.new_vec();
+    text_values = vec.push(text_values, Some("alpha"));
+    text_values = vec.push(text_values, Some("comma,value"));
+    text_values = vec.push(text_values, Some("quote\"value"));
+    text_values = vec.push(text_values, Some("slash\\value"));
+    text_values = vec.push(text_values, Some("NULL"));
+    text_values = vec.push(text_values, Some(""));
+    text_values = vec.push(text_values, None());
+
+    let text_array_param = param_to_text(ParamTextArray(text_values));
+    let text_array_ok = match text_array_param {
+        Some(value) => string_equals(value, "{\"alpha\",\"comma,value\",\"quote\\\"value\",\"slash\\\\value\",\"NULL\",\"\",NULL}"),
+        None => false,
+    };
+    assert(text_array_ok);
+
+    let mut int_values: Vec[Option[Int]] = vec.new_vec();
+    int_values = vec.push(int_values, Some(1));
+    int_values = vec.push(int_values, Some(-2));
+    int_values = vec.push(int_values, None());
+    int_values = vec.push(int_values, Some(400));
+
+    let int_array_param = param_to_text(ParamIntArray(int_values));
+    let int_array_ok = match int_array_param {
+        Some(value) => string_equals(value, "{1,-2,NULL,400}"),
+        None => false,
+    };
+    assert(int_array_ok);
+
+    let mut uuid_values: Vec[Option[String]] = vec.new_vec();
+    uuid_values = vec.push(uuid_values, Some("550e8400-e29b-41d4-a716-446655440000"));
+    uuid_values = vec.push(uuid_values, None());
+    uuid_values = vec.push(uuid_values, Some("6ba7b810-9dad-11d1-80b4-00c04fd430c8"));
+
+    let uuid_array_param = param_to_text(ParamUuidArray(uuid_values));
+    let uuid_array_ok = match uuid_array_param {
+        Some(value) => string_equals(value, "{\"550e8400-e29b-41d4-a716-446655440000\",NULL,\"6ba7b810-9dad-11d1-80b4-00c04fd430c8\"}"),
+        None => false,
+    };
+    assert(uuid_array_ok);
+
+    let mut timestamp_values: Vec[Option[String]] = vec.new_vec();
+    timestamp_values = vec.push(timestamp_values, Some("2026-01-02 03:04:05"));
+    timestamp_values = vec.push(timestamp_values, None());
+    timestamp_values = vec.push(timestamp_values, Some("2026-12-31 23:59:59"));
+
+    let timestamp_array_param = param_to_text(ParamTimestampArray(timestamp_values));
+    let timestamp_array_ok = match timestamp_array_param {
+        Some(value) => string_equals(value, "{\"2026-01-02 03:04:05\",NULL,\"2026-12-31 23:59:59\"}"),
+        None => false,
+    };
+    assert(timestamp_array_ok);
+
+    let mut jsonb_values: Vec[Option[String]] = vec.new_vec();
+    jsonb_values = vec.push(jsonb_values, Some("{\"k\":1}"));
+    jsonb_values = vec.push(jsonb_values, None());
+    jsonb_values = vec.push(jsonb_values, Some("[1,2,3]"));
+
+    let jsonb_array_param = param_to_text(ParamJsonbArray(jsonb_values));
+    let jsonb_array_ok = match jsonb_array_param {
+        Some(value) => string_equals(value, "{\"{\\\"k\\\":1}\",NULL,\"[1,2,3]\"}"),
+        None => false,
+    };
+    assert(jsonb_array_ok);
+}
+
+#[test]
+fn test_ptype_009_array_2d_param_to_text_literals() -> () {
+    let mut text_row_one: Vec[Option[String]] = vec.new_vec();
+    text_row_one = vec.push(text_row_one, Some("alpha"));
+    text_row_one = vec.push(text_row_one, Some("comma,value"));
+    text_row_one = vec.push(text_row_one, None());
+
+    let mut text_row_two: Vec[Option[String]] = vec.new_vec();
+    text_row_two = vec.push(text_row_two, Some("quote\"value"));
+    text_row_two = vec.push(text_row_two, Some("slash\\value"));
+    text_row_two = vec.push(text_row_two, Some("NULL"));
+    text_row_two = vec.push(text_row_two, Some(""));
+
+    let text_rows = vec.append(vec.vec_of(text_row_one), vec.vec_of(text_row_two));
+    let text_array_2d_param = param_to_text(ParamTextArray2D(text_rows));
+    let text_array_2d_ok = match text_array_2d_param {
+        Some(value) => string_equals(value, "{{\"alpha\",\"comma,value\",NULL},{\"quote\\\"value\",\"slash\\\\value\",\"NULL\",\"\"}}"),
+        None => false,
+    };
+    assert(text_array_2d_ok);
+
+    let mut int_row_one: Vec[Option[Int]] = vec.new_vec();
+    int_row_one = vec.push(int_row_one, Some(1));
+    int_row_one = vec.push(int_row_one, Some(-2));
+    int_row_one = vec.push(int_row_one, None());
+
+    let mut int_row_two: Vec[Option[Int]] = vec.new_vec();
+    int_row_two = vec.push(int_row_two, Some(400));
+    int_row_two = vec.push(int_row_two, Some(0));
+    int_row_two = vec.push(int_row_two, Some(7));
+
+    let int_rows = vec.append(vec.vec_of(int_row_one), vec.vec_of(int_row_two));
+    let int_array_2d_param = param_to_text(ParamIntArray2D(int_rows));
+    let int_array_2d_ok = match int_array_2d_param {
+        Some(value) => string_equals(value, "{{1,-2,NULL},{400,0,7}}"),
+        None => false,
+    };
+    assert(int_array_2d_ok);
+}
+
+#[test]
+fn test_ptype_009_result_to_typed_decodes_arrays() -> () {
+    let cols = vec.append(
+        vec.append(
+            vec.append(
+                vec.append(
+                    vec.append(
+                        vec.append(vec.vec_of(column_for_type("text_arr", 1009)), vec.vec_of(column_for_type("int_arr", 1007))),
+                        vec.vec_of(column_for_type("uuid_arr", 2951))
+                    ),
+                    vec.vec_of(column_for_type("ts_arr", 1115))
+                ),
+                vec.vec_of(column_for_type("jsonb_arr", 3807))
+            ),
+            vec.vec_of(column_for_type("text_2d", 1009))
+        ),
+        vec.vec_of(column_for_type("int_2d", 1007))
+    );
+
+    let row_values = vec.append(
+        vec.append(
+            vec.append(
+                vec.append(
+                    vec.append(
+                        vec.append(vec.vec_of(Some("{\"alpha\",NULL,\"comma,value\"}")), vec.vec_of(Some("{1,NULL,3}"))),
+                        vec.vec_of(Some("{\"550e8400-e29b-41d4-a716-446655440000\",NULL}"))
+                    ),
+                    vec.vec_of(Some("{\"2026-01-02 03:04:05\",NULL}"))
+                ),
+                vec.vec_of(Some("{\"{\\\"k\\\":1}\",NULL}"))
+            ),
+            vec.vec_of(Some("{{\"r1\",NULL},{\"r2\",\"r3\"}}"))
+        ),
+        vec.vec_of(Some("{{1,NULL},{2,3}}"))
+    );
+    let rows = vec.vec_of(PgRow { values: row_values });
+    let raw = PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: rows,
+    };
+
+    let typed = result_to_typed(raw);
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+
+    let c0 = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c0_ok = match c0 {
+        Scalar(v) => match v {
+            TextArray(values) => values.len == 3,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c0_ok);
+
+    let c1 = match vec.get(row.values, 1) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c1_ok = match c1 {
+        Scalar(v) => match v {
+            IntArray(values) => values.len == 3,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c1_ok);
+
+    let c5 = match vec.get(row.values, 5) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c5_ok = match c5 {
+        Scalar(v) => match v {
+            TextArray2D(rows2d) => rows2d.len == 2,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c5_ok);
+
+    let c6 = match vec.get(row.values, 6) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c6_ok = match c6 {
+        Scalar(v) => match v {
+            IntArray2D(rows2d) => rows2d.len == 2,
+            _ => false,
+        },
+        _ => false,
+    };
+    assert(c6_ok);
+}
+
+#[test]
+fn test_ptype_010_range_param_and_decode() -> () {
+    let int4_range = PgRange {
+        empty: false,
+        lower: Inclusive("1"),
+        upper: Exclusive("10"),
+    };
+    let int4_range_text = param_to_text(ParamInt4Range(int4_range));
+    let int4_range_ok = match int4_range_text {
+        Some(value) => string_equals(value, "[1,10)"),
+        None => false,
+    };
+    assert(int4_range_ok);
+
+    let empty_range = PgRange {
+        empty: true,
+        lower: Unbounded(),
+        upper: Unbounded(),
+    };
+    let empty_range_text = param_to_text(ParamInt8Range(empty_range));
+    let empty_range_ok = match empty_range_text {
+        Some(value) => string_equals(value, "empty"),
+        None => false,
+    };
+    assert(empty_range_ok);
+
+    let mut mr_values: Vec[PgRange] = vec.new_vec();
+    mr_values = vec.push(mr_values, PgRange {
+        empty: false,
+        lower: Inclusive("1"),
+        upper: Exclusive("2"),
+    });
+    mr_values = vec.push(mr_values, PgRange {
+        empty: true,
+        lower: Unbounded(),
+        upper: Unbounded(),
+    });
+    mr_values = vec.push(mr_values, PgRange {
+        empty: false,
+        lower: Exclusive("3"),
+        upper: Unbounded(),
+    });
+    let multirange_text = param_to_text(ParamInt4MultiRange(mr_values));
+    let multirange_ok = match multirange_text {
+        Some(value) => string_equals(value, "{[1,2),empty,(3,)}"),
+        None => false,
+    };
+    assert(multirange_ok);
+
+    let cols = vec.append(
+        vec.append(
+            vec.append(vec.vec_of(column_for_type("r_int4", 3904)), vec.vec_of(column_for_type("r_int8", 3926))),
+            vec.vec_of(column_for_type("r_date", 3912))
+        ),
+        vec.vec_of(column_for_type("r_int4_multi", 4451))
+    );
+    let row_values = vec.append(
+        vec.append(
+            vec.append(vec.vec_of(Some("[1,10)")), vec.vec_of(Some("empty"))),
+            vec.vec_of(Some("(,2026-12-31]"))
+        ),
+        vec.vec_of(Some("{[1,2),empty,(3,)}"))
+    );
+    let rows = vec.vec_of(PgRow { values: row_values });
+    let raw = PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: rows,
+    };
+    let typed = result_to_typed(raw);
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+
+    let c0 = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c0_ok = value_is_int4_range_1_10(c0);
+    assert(c0_ok);
+
+    let c1 = match vec.get(row.values, 1) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c1_ok = value_is_empty_int8_range(c1);
+    assert(c1_ok);
+
+    let c2 = match vec.get(row.values, 2) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c2_ok = value_is_unbounded_to_inclusive_date(c2);
+    assert(c2_ok);
+
+    let c3 = match vec.get(row.values, 3) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    let c3_ok = value_is_int4_multirange_shape(c3);
+    assert(c3_ok);
+}
+
+#[test]
+fn test_ptype_011_geometric_param_and_decode() -> () {
+    let point_text_opt = param_to_text(ParamPoint(PgPoint { x: 1.0, y: 2.0 }));
+    let line_text_opt = param_to_text(ParamLine(PgLine { a: 1.0, b: 0.0 - 1.0, c: 0.0 }));
+    let lseg_text_opt = param_to_text(ParamLseg(PgLseg {
+        p1: PgPoint { x: 1.0, y: 2.0 },
+        p2: PgPoint { x: 3.0, y: 4.0 },
+    }));
+    let box_text_opt = param_to_text(ParamBox(PgBox {
+        high: PgPoint { x: 3.0, y: 4.0 },
+        low: PgPoint { x: 1.0, y: 2.0 },
+    }));
+    let path_text_opt = param_to_text(ParamPath(PgPath {
+        closed: false,
+        points: vec.append(
+            vec.append(vec.vec_of(PgPoint { x: 1.0, y: 2.0 }), vec.vec_of(PgPoint { x: 3.0, y: 4.0 })),
+            vec.vec_of(PgPoint { x: 5.0, y: 6.0 })
+        ),
+    }));
+    let polygon_text_opt = param_to_text(ParamPolygon(PgPolygon {
+        points: vec.append(
+            vec.append(vec.vec_of(PgPoint { x: 1.0, y: 2.0 }), vec.vec_of(PgPoint { x: 3.0, y: 4.0 })),
+            vec.vec_of(PgPoint { x: 5.0, y: 6.0 })
+        ),
+    }));
+    let circle_text_opt = param_to_text(ParamCircle(PgCircle {
+        center: PgPoint { x: 1.0, y: 2.0 },
+        radius: 3.0,
+    }));
+
+    let point_param_ok = match point_text_opt {
+        Some(value) => string.len(value) > 0,
+        None => false,
+    };
+    assert(point_param_ok);
+
+    let line_param_ok = match line_text_opt {
+        Some(value) => string.len(value) > 0,
+        None => false,
+    };
+    assert(line_param_ok);
+
+    let lseg_param_ok = match lseg_text_opt {
+        Some(value) => string.len(value) > 0,
+        None => false,
+    };
+    assert(lseg_param_ok);
+
+    let box_param_ok = match box_text_opt {
+        Some(value) => string.len(value) > 0,
+        None => false,
+    };
+    assert(box_param_ok);
+
+    let path_param_ok = match path_text_opt {
+        Some(value) => string.len(value) > 0,
+        None => false,
+    };
+    assert(path_param_ok);
+
+    let polygon_param_ok = match polygon_text_opt {
+        Some(value) => string.len(value) > 0,
+        None => false,
+    };
+    assert(polygon_param_ok);
+
+    let circle_param_ok = match circle_text_opt {
+        Some(value) => string.len(value) > 0,
+        None => false,
+    };
+    assert(circle_param_ok);
+
+    let cols = vec.append(
+        vec.append(
+            vec.append(
+                vec.append(
+                    vec.append(
+                        vec.append(vec.vec_of(column_for_type("point_col", 600)), vec.vec_of(column_for_type("line_col", 628))),
+                        vec.vec_of(column_for_type("lseg_col", 601))
+                    ),
+                    vec.vec_of(column_for_type("box_col", 603))
+                ),
+                vec.vec_of(column_for_type("path_col", 602))
+            ),
+            vec.vec_of(column_for_type("polygon_col", 604))
+        ),
+        vec.vec_of(column_for_type("circle_col", 718))
+    );
+
+    let row_values = vec.append(
+        vec.append(
+            vec.append(
+                vec.append(
+                    vec.append(
+                        vec.append(vec.vec_of(Some("(1,2)")), vec.vec_of(Some("{1,-1,0}"))),
+                        vec.vec_of(Some("[(1,2),(3,4)]"))
+                    ),
+                    vec.vec_of(Some("(3,4),(1,2)"))
+                ),
+                vec.vec_of(Some("[(1,2),(3,4),(5,6)]"))
+            ),
+            vec.vec_of(Some("((1,2),(3,4),(5,6))"))
+        ),
+        vec.vec_of(Some("<(1,2),3>"))
+    );
+
+    let rows = vec.vec_of(PgRow { values: row_values });
+    let raw = PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: rows,
+    };
+    let typed = result_to_typed(raw);
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+
+    let c0 = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    assert(value_is_point_1_2(c0));
+
+    let c1 = match vec.get(row.values, 1) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    assert(value_is_line_1_neg1_0(c1));
+
+    let c2 = match vec.get(row.values, 2) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    assert(value_is_lseg_1_2_to_3_4(c2));
+
+    let c3 = match vec.get(row.values, 3) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    assert(value_is_box_with_two_points(c3));
+
+    let c4 = match vec.get(row.values, 4) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    assert(value_is_open_path_three_points(c4));
+
+    let c5 = match vec.get(row.values, 5) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    assert(value_is_polygon_three_points(c5));
+
+    let c6 = match vec.get(row.values, 6) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    assert(value_is_circle_center_1_2_radius_3(c6));
+}
+
+#[test]
+fn test_ptype_012_enum_domain_composite_with_hints() -> () {
+    let enum_param_text = param_to_text(ParamEnum("active"));
+    let enum_param_ok = match enum_param_text {
+        Some(v) => string_equals(v, "active"),
+        None => false,
+    };
+    assert(enum_param_ok);
+
+    let domain_param_text = param_to_text(ParamDomain("42"));
+    let domain_param_ok = match domain_param_text {
+        Some(v) => string_equals(v, "42"),
+        None => false,
+    };
+    assert(domain_param_ok);
+
+    let none_text: Option[String] = None();
+    let composite_param_values = vec.append(
+        vec.append(
+            vec.append(vec.vec_of(Some("1")), vec.vec_of(Some("a,b"))),
+            vec.vec_of(none_text)
+        ),
+        vec.vec_of(Some("NULL"))
+    );
+    let composite_param_text = param_to_text(ParamComposite(composite_param_values));
+    let composite_param_ok = match composite_param_text {
+        Some(v) => string_equals(v, "(1,\"a,b\",,NULL)"),
+        None => false,
+    };
+    assert(composite_param_ok);
+
+    let cols = vec.append(
+        vec.append(vec.vec_of(column_for_type("enum_col", 91001)), vec.vec_of(column_for_type("domain_col", 91002))),
+        vec.vec_of(column_for_type("composite_col", 91003))
+    );
+    let row_values = vec.append(
+        vec.append(vec.vec_of(Some("active")), vec.vec_of(Some("42"))),
+        vec.vec_of(Some("(1,\"a,b\",,NULL)"))
+    );
+    let rows = vec.vec_of(PgRow { values: row_values });
+    let raw = PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: rows,
+    };
+
+    let hints = vec.append(
+        vec.append(
+            vec.vec_of(PgTypeHint {
+                oid: 91001,
+                type_name: "status_enum",
+                kind: EnumType(),
+                domain_base_oid: 0,
+            }),
+            vec.vec_of(PgTypeHint {
+                oid: 91002,
+                type_name: "positive_qty",
+                kind: DomainType(),
+                domain_base_oid: 23,
+            })
+        ),
+        vec.vec_of(PgTypeHint {
+            oid: 91003,
+            type_name: "demo_pair",
+            kind: CompositeType(),
+            domain_base_oid: 0,
+        })
+    );
+
+    let typed = result_to_typed_with_hints(raw, hints);
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+
+    let c0 = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    assert(value_is_enum_status_active(c0));
+    let enum_accessor_ok = match value_as_enum_label(c0) {
+        Some(v) => string_equals(v, "active"),
+        None => false,
+    };
+    assert(enum_accessor_ok);
+
+    let c1 = match vec.get(row.values, 1) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    assert(value_is_domain_positive_qty_42(c1));
+    let domain_accessor_ok = match value_as_domain_text(c1) {
+        Some(v) => string_equals(v, "42"),
+        None => false,
+    };
+    assert(domain_accessor_ok);
+
+    let c2 = match vec.get(row.values, 2) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    assert(value_is_composite_shape(c2));
+    let composite_accessor_ok = match value_as_composite_fields(c2) {
+        Some(fields) => fields.len == 4,
+        None => false,
+    };
+    assert(composite_accessor_ok);
+}
+
+#[test]
+fn test_ptype_013_extension_codec_registry_dispatch() -> () {
+    let base_codecs = empty_extension_codecs();
+    let with_name = register_extension_codec_by_name(base_codecs, "citext_codec", "citext");
+    let codecs = register_extension_codec_by_oid(with_name, "hstore_codec", 91051);
+
+    assert(codecs.len == 2);
+
+    let extension_param_text = param_to_text(ParamExtension("custom_payload"));
+    let extension_param_ok = match extension_param_text {
+        Some(v) => string_equals(v, "custom_payload"),
+        None => false,
+    };
+    assert(extension_param_ok);
+
+    let cols = vec.append(
+        vec.vec_of(column_for_type("name_ci", 91050)),
+        vec.vec_of(column_for_type("meta_hstore", 91051))
+    );
+    let row_values = vec.append(
+        vec.vec_of(Some("MiXeD")),
+        vec.vec_of(Some("\"k\"=>\"v\""))
+    );
+    let rows = vec.vec_of(PgRow { values: row_values });
+    let raw = PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: rows,
+    };
+
+    let hints = vec.append(
+        vec.vec_of(PgTypeHint {
+            oid: 91050,
+            type_name: "citext",
+            kind: OtherType(),
+            domain_base_oid: 0,
+        }),
+        vec.vec_of(PgTypeHint {
+            oid: 91051,
+            type_name: "hstore",
+            kind: OtherType(),
+            domain_base_oid: 0,
+        })
+    );
+
+    let typed = result_to_typed_with_hints_and_codecs(raw, hints, codecs);
+    let row = match vec.get(typed.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+
+    let c0 = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    assert(value_is_extension_with_codec_and_text(c0, "citext_codec", "MiXeD"));
+    let c0_text_ok = match value_as_extension_text(c0) {
+        Some(v) => string_equals(v, "MiXeD"),
+        None => false,
+    };
+    assert(c0_text_ok);
+    let c0_codec_ok = match value_as_extension_codec_name(c0) {
+        Some(v) => string_equals(v, "citext_codec"),
+        None => false,
+    };
+    assert(c0_codec_ok);
+
+    let c1 = match vec.get(row.values, 1) {
+        Some(v) => v,
+        None => value_from_text(None()),
+    };
+    assert(value_is_extension_with_codec_and_text(c1, "hstore_codec", "\"k\"=>\"v\""));
+    let c1_codec_ok = match value_as_extension_codec_name(c1) {
+        Some(v) => string_equals(v, "hstore_codec"),
+        None => false,
+    };
+    assert(c1_codec_ok);
+}
+
+fn empty_scram_server_first() -> ScramServerFirst {
+    ScramServerFirst {
+        raw: "",
+        nonce: "",
+        salt: bytes.empty(),
+        iterations: 0,
+    }
+}
+
+fn empty_scram_client_final() -> ScramClientFinal {
+    ScramClientFinal {
+        raw: "",
+        without_proof: "",
+        auth_message: "",
+        server_signature: bytes.empty(),
+    }
+}

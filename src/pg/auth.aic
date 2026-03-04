@@ -1,0 +1,235 @@
+module pg.auth;
+
+import std.bytes;
+import std.crypto;
+import std.rand;
+import std.string;
+import std.vec;
+import pg.errors;
+
+pub struct ScramClientFirst {
+    pub nonce: String,
+    pub bare: String,
+    pub full: String,
+}
+
+pub struct ScramServerFirst {
+    pub raw: String,
+    pub nonce: String,
+    pub salt: Bytes,
+    pub iterations: Int,
+}
+
+pub struct ScramClientFinal {
+    pub raw: String,
+    pub without_proof: String,
+    pub auth_message: String,
+    pub server_signature: Bytes,
+}
+
+fn auth_concat2(a: String, b: String) -> String {
+    string.format("{0}{1}", vec.append(vec.vec_of(a), vec.vec_of(b)))
+}
+
+fn auth_concat3(a: String, b: String, c: String) -> String {
+    let ab = vec.append(vec.vec_of(a), vec.vec_of(b));
+    let parts = vec.append(ab, vec.vec_of(c));
+    string.format("{0}{1}{2}", parts)
+}
+
+fn auth_concat5(a: String, b: String, c: String, d: String, e: String) -> String {
+    let ab = vec.append(vec.vec_of(a), vec.vec_of(b));
+    let abc = vec.append(ab, vec.vec_of(c));
+    let abcd = vec.append(abc, vec.vec_of(d));
+    let parts = vec.append(abcd, vec.vec_of(e));
+    string.format("{0}{1}{2}{3}{4}", parts)
+}
+
+fn auth_concat7(a: String, b: String, c: String, d: String, e: String, f: String, g: String) -> String {
+    let ab = vec.append(vec.vec_of(a), vec.vec_of(b));
+    let abc = vec.append(ab, vec.vec_of(c));
+    let abcd = vec.append(abc, vec.vec_of(d));
+    let abcde = vec.append(abcd, vec.vec_of(e));
+    let abcdef = vec.append(abcde, vec.vec_of(f));
+    let parts = vec.append(abcdef, vec.vec_of(g));
+    string.format("{0}{1}{2}{3}{4}{5}{6}", parts)
+}
+
+fn string_equals(a: String, b: String) -> Bool {
+    string.len(a) == string.len(b) && string.contains(a, b)
+}
+
+fn string_is_empty(value: String) -> Bool {
+    string.len(value) == 0
+}
+
+fn random_scram_nonce() -> String effects { rand } capabilities { rand } {
+    base64_encode(random_bytes(18))
+}
+
+pub fn build_client_first(username: String, nonce: String) -> ScramClientFirst {
+    let bare = auth_concat3("n=", username, auth_concat2(",r=", nonce));
+    let full = auth_concat2("n,,", bare);
+    ScramClientFirst {
+        nonce: nonce,
+        bare: bare,
+        full: full,
+    }
+}
+
+pub fn build_client_first_with_random_nonce(username: String) -> ScramClientFirst effects { rand } capabilities { rand } {
+    build_client_first(username, random_scram_nonce())
+}
+
+pub fn parse_server_first(raw: String) -> Result[ScramServerFirst, PgError] {
+    let nonce_opt = scram_attr(raw, "r");
+    let salt_opt = scram_attr(raw, "s");
+    let iter_opt = scram_attr(raw, "i");
+
+    let nonce = match nonce_opt {
+        Some(v) => v,
+        None => "",
+    };
+
+    let salt_text = match salt_opt {
+        Some(v) => v,
+        None => "",
+    };
+
+    let iter_text = match iter_opt {
+        Some(v) => v,
+        None => "",
+    };
+
+    if string_is_empty(nonce) || string_is_empty(salt_text) || string_is_empty(iter_text) {
+        Err(auth_error("invalid SCRAM server-first message"))
+    } else {
+        let iterations_raw = string.parse_int(iter_text);
+        let salt_raw = base64_decode(salt_text);
+        match iterations_raw {
+            Ok(iterations) => match salt_raw {
+                Ok(salt) => if iterations > 0 {
+                    Ok(ScramServerFirst {
+                        raw: raw,
+                        nonce: nonce,
+                        salt: salt,
+                        iterations: iterations,
+                    })
+                } else {
+                    Err(auth_error("SCRAM iterations must be positive"))
+                },
+                Err(err) => Err(from_crypto(err)),
+            },
+            Err(_) => Err(auth_error("invalid SCRAM iteration value")),
+        }
+    }
+}
+
+pub fn build_client_final(password: String, first: ScramClientFirst, server: ScramServerFirst) -> Result[ScramClientFinal, PgError] {
+    if !string.starts_with(server.nonce, first.nonce) {
+        Err(auth_error("SCRAM server nonce does not extend client nonce"))
+    } else {
+        let without_proof = auth_concat3("c=biws,r=", server.nonce, "");
+        let auth_message = auth_concat5(first.bare, ",", server.raw, ",", without_proof);
+
+        let salted = pbkdf2_sha256(password, server.salt, server.iterations, 32);
+        match salted {
+            Ok(salted_password) => build_client_final_from_salted(salted_password, without_proof, auth_message),
+            Err(err) => Err(from_crypto(err)),
+        }
+    }
+}
+
+fn build_client_final_from_salted(salted_password: Bytes, without_proof: String, auth_message: String) -> Result[ScramClientFinal, PgError] {
+    let client_key = hmac_sha256_raw(salted_password, bytes.from_string("Client Key"));
+    let stored_key = sha256_raw(client_key.data);
+    let client_signature = hmac_sha256_raw(stored_key, bytes.from_string(auth_message));
+    let client_proof_bytes = xor_bytes(client_key, client_signature);
+    let proof_b64 = base64_encode(client_proof_bytes);
+    let raw = auth_concat3(without_proof, ",p=", proof_b64);
+    let server_key = hmac_sha256_raw(salted_password, bytes.from_string("Server Key"));
+    let server_signature = hmac_sha256_raw(server_key, bytes.from_string(auth_message));
+    Ok(ScramClientFinal {
+        raw: raw,
+        without_proof: without_proof,
+        auth_message: auth_message,
+        server_signature: server_signature,
+    })
+}
+
+pub fn verify_server_final(raw: String, expected_signature: Bytes) -> Result[Bool, PgError] {
+    let err_field = scram_attr(raw, "e");
+    match err_field {
+        Some(message) => Err(auth_error(auth_concat2("SCRAM server error: ", message))),
+        None => verify_server_final_without_error(raw, expected_signature),
+    }
+}
+
+fn verify_server_final_without_error(raw: String, expected_signature: Bytes) -> Result[Bool, PgError] {
+    let sig = match scram_attr(raw, "v") {
+        Some(v) => v,
+        None => "",
+    };
+    if string_is_empty(sig) {
+        Err(auth_error("SCRAM server-final missing verifier"))
+    } else {
+        match base64_decode(sig) {
+            Ok(actual) => Ok(secure_eq(actual, expected_signature)),
+            Err(err) => Err(from_crypto(err)),
+        }
+    }
+}
+
+fn scram_attr(raw: String, key: String) -> Option[String] {
+    let parts = string.split(raw, ",");
+    let prefix = auth_concat2(key, "=");
+    let mut i = 0;
+    let mut value: Option[String] = None();
+
+    while i < parts.len {
+        let part = match vec.get(parts, i) {
+            Some(v) => string.trim(v),
+            None => "",
+        };
+        value = if string.starts_with(part, prefix) {
+            Some(string.substring(part, string.len(prefix), string.len(part)))
+        } else {
+            value
+        };
+        i = i + 1;
+    };
+
+    value
+}
+
+fn xor_bytes(left: Bytes, right: Bytes) -> Bytes {
+    let lvals = bytes.to_byte_values(left);
+    let rvals = bytes.to_byte_values(right);
+    let limit = if lvals.len < rvals.len { lvals.len } else { rvals.len };
+
+    let mut out: Vec[UInt8] = vec.new_vec();
+    let mut i = 0;
+    while i < limit {
+        let l: UInt8 = match vec.get(lvals, i) {
+            Some(v) => v,
+            None => 0u8,
+        };
+        let r: UInt8 = match vec.get(rvals, i) {
+            Some(v) => v,
+            None => 0u8,
+        };
+        out = vec.push(out, l ^ r);
+        i = i + 1;
+    };
+
+    match bytes.from_byte_values(out) {
+        Ok(v) => v,
+        Err(_) => bytes.empty(),
+    }
+}
+
+pub fn legacy_md5_password(user: String, password: String, salt: Bytes) -> String {
+    let inner = md5(auth_concat2(password, user));
+    let bytes_with_salt = bytes.concat(bytes.from_string(inner), salt);
+    auth_concat2("md5", md5(bytes_with_salt.data))
+}

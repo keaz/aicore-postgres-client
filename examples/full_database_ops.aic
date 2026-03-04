@@ -1,0 +1,1619 @@
+module pg.examples.full_database_ops;
+
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+import std.bytes;
+import std.io;
+import std.string;
+import std.vec;
+
+fn db_config() -> PgConfig {
+    let cfg0 = default_config();
+    let cfg1 = set_host_port(cfg0, "127.0.0.1", 55432);
+    let cfg2 = with_auth(cfg1, "aic", "aicpass", "aicdb");
+    set_timeouts(cfg2, 5000, 5000)
+}
+
+fn panic_connect_error(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_query_error(err: PgError, client: PgClient) -> PgQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgQueryOutcome {client: client, result: empty_result()}
+}
+
+fn panic_typed_query_error(err: PgError, client: PgClient) -> PgTypedQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgTypedQueryOutcome {client: client, result: empty_typed_result()}
+}
+
+fn panic_prepare_error(err: PgError, client: PgClient, statement_name: String) -> PgPrepareOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgPrepareOutcome {client: client, statement: empty_prepared_statement(statement_name)}
+}
+
+fn panic_client_error(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn panic_close_error(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect_error(err, cfg),
+    }
+}
+
+fn must_simple_query(client: PgClient, sql: String) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match simple_query(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query_error(err, client),
+    }
+}
+
+fn must_execute(client: PgClient, sql: String) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query_error(err, client),
+    }
+}
+
+fn must_simple_query_typed(client: PgClient, sql: String) -> PgTypedQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute_typed(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_typed_query_error(err, client),
+    }
+}
+
+fn must_prepare(client: PgClient, statement_name: String, sql: String) -> PgPrepareOutcome effects { io, net, time } capabilities { io, net, time } {
+    match prepare(client, statement_name, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_prepare_error(err, client, statement_name),
+    }
+}
+
+fn must_prepare_with_param_hints(client: PgClient, statement_name: String, sql: String, params: Vec[PgParam], explicit_type_hints: Vec[Int]) -> PgPrepareOutcome effects { io, net, time } capabilities { io, net, time } {
+    match prepare_with_param_hints(client, statement_name, sql, params, explicit_type_hints) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_prepare_error(err, client, statement_name),
+    }
+}
+
+fn must_execute_prepared(client: PgClient, statement_name: String, params: Vec[Option[String]]) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute_prepared(client, statement_name, params) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query_error(err, client),
+    }
+}
+
+fn must_execute_prepared_typed(client: PgClient, statement_name: String, params: Vec[PgParam]) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute_prepared_typed(client, statement_name, params) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query_error(err, client),
+    }
+}
+
+fn must_execute_prepared_typed_rows(client: PgClient, statement_name: String, params: Vec[PgParam]) -> PgTypedQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute_prepared_typed_result(client, statement_name, params) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_typed_query_error(err, client),
+    }
+}
+
+fn must_client(raw: Result[PgClient, PgError], fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    match raw {
+        Ok(client) => client,
+        Err(err) => panic_client_error(err, fallback),
+    }
+}
+
+fn panic_copy_out_start_error(err: PgError) -> PgCopyOutStartOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    PgCopyOutStartOutcome {
+        client: must_connect(db_config()),
+        copy: PgCopyOut {
+            format: 0,
+            column_formats: vec.new_vec(),
+            done: true,
+        },
+    }
+}
+
+fn panic_copy_out_read_error(err: PgError) -> PgCopyOutReadOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    PgCopyOutReadOutcome {
+        client: must_connect(db_config()),
+        copy: PgCopyOut {
+            format: 0,
+            column_formats: vec.new_vec(),
+            done: true,
+        },
+        chunk: bytes.empty(),
+        done: true,
+        command_tag: "",
+        affected_rows: 0,
+    }
+}
+
+fn panic_copy_in_start_error(err: PgError) -> PgCopyInStartOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    PgCopyInStartOutcome {
+        client: must_connect(db_config()),
+        copy: PgCopyIn {
+            format: 0,
+            column_formats: vec.new_vec(),
+            finished: true,
+        },
+    }
+}
+
+fn panic_copy_in_write_error(err: PgError) -> PgCopyInWriteOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    PgCopyInWriteOutcome {
+        client: must_connect(db_config()),
+        copy: PgCopyIn {
+            format: 0,
+            column_formats: vec.new_vec(),
+            finished: true,
+        },
+    }
+}
+
+fn panic_copy_in_fail_error(err: PgError) -> PgCopyInFailOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    PgCopyInFailOutcome {
+        client: must_connect(db_config()),
+        error: empty_server_error(),
+    }
+}
+
+fn must_open_copy_out(client: PgClient, sql: String) -> PgCopyOutStartOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match open_copy_out(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_copy_out_start_error(err),
+    }
+}
+
+fn must_read_copy_out(client: PgClient, copy: PgCopyOut) -> PgCopyOutReadOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match read_copy_out(client, copy) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_copy_out_read_error(err),
+    }
+}
+
+fn must_open_copy_in(client: PgClient, sql: String) -> PgCopyInStartOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match open_copy_in(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_copy_in_start_error(err),
+    }
+}
+
+fn must_write_copy_in(client: PgClient, copy: PgCopyIn, data: Bytes) -> PgCopyInWriteOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match write_copy_in(client, copy, data) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_copy_in_write_error(err),
+    }
+}
+
+fn must_finish_copy_in(client: PgClient, copy: PgCopyIn) -> PgQueryOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match finish_copy_in(client, copy) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query_error(err, must_connect(db_config())),
+    }
+}
+
+fn must_fail_copy_in(client: PgClient, copy: PgCopyIn, reason: String) -> PgCopyInFailOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match fail_copy_in(client, copy, reason) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_copy_in_fail_error(err),
+    }
+}
+
+fn empty_option_values() -> Vec[Option[String]] {
+    let values: Vec[Option[String]] = vec.new_vec();
+    values
+}
+
+fn fallback_column() -> PgColumn {
+    PgColumn {
+        name: "",
+        table_oid: 0,
+        attr_number: 0,
+        type_oid: 0,
+        type_size: 0,
+        type_modifier: 0,
+        format_code: pg_format_text(),
+    }
+}
+
+fn params3(v0: Option[String], v1: Option[String], v2: Option[String]) -> Vec[Option[String]] {
+    let first_two = vec.append(vec.vec_of(v0), vec.vec_of(v1));
+    vec.append(first_two, vec.vec_of(v2))
+}
+
+fn first_cell_text(result: PgResult) -> String {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow {values: empty_option_values()},
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    match cell {
+        Some(v) => v,
+        None => "",
+    }
+}
+
+fn first_cell_int(result: PgResult, fallback: Int) -> Int {
+    match string.parse_int(first_cell_text(result)) {
+        Ok(v) => v,
+        Err(_) => fallback,
+    }
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn bytes_equal(left: Bytes, right: Bytes) -> Bool {
+    if bytes.byte_len(left) != bytes.byte_len(right) {
+        false
+    } else {
+        let left_values = bytes.to_byte_values(left);
+        let right_values = bytes.to_byte_values(right);
+        let mut same = true;
+        let mut i = 0;
+        while i < left_values.len && same {
+            let left_byte: Int = match vec.get(left_values, i) {
+                Some(v) => v,
+                None => -1,
+            };
+            let right_byte: Int = match vec.get(right_values, i) {
+                Some(v) => v,
+                None => -2,
+            };
+            if left_byte == right_byte {
+                same = same;
+            } else {
+                same = false;
+            };
+            i = i + 1;
+        };
+        same
+    }
+}
+
+fn ensure(condition: Bool, msg: String) -> Bool effects { io } capabilities { io } {
+    if condition {
+        true
+    } else {
+        panic(msg);
+        false
+    }
+}
+
+fn print_result(label: String, result: PgResult) -> () effects { io } capabilities { io } {
+    println_str(string.format("== {0} ==", vec.vec_of(label)));
+    println_str(string.format("command_tag: {0}", vec.vec_of(result.command_tag)));
+    println_str(string.format("affected_rows: {0}", vec.vec_of(string.int_to_string(result.affected_rows))));
+    println_str(string.format("rows: {0}", vec.vec_of(string.int_to_string(result.rows.len))));
+}
+
+fn typed_value_is_int4_range_1_10(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            Int4Range(r) => !r.empty
+                && match r.lower {
+                    Inclusive(lower) => string_equals(lower, "1"),
+                    _ => false,
+                }
+                && match r.upper {
+                    Exclusive(upper) => string_equals(upper, "10"),
+                    _ => false,
+                },
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn typed_result_row_or_empty(result: PgTypedResult, row_index: Int) -> PgTypedRow {
+    match typed_result_row_at(result, row_index) {
+        Ok(row) => row,
+        Err(_) => empty_typed_row(),
+    }
+}
+
+fn typed_row_value_or_db_null(row: PgTypedRow, column_index: Int) -> PgValue {
+    match typed_row_value_at(row, column_index) {
+        Ok(value) => value,
+        Err(_) => DbNull(),
+    }
+}
+
+fn typed_row_bool_is(row: PgTypedRow, column_index: Int, expected: Bool) -> Bool {
+    match typed_row_get_bool(row, column_index) {
+        Ok(value) => value == expected,
+        Err(_) => false,
+    }
+}
+
+fn typed_row_int_is(row: PgTypedRow, column_index: Int, expected: Int) -> Bool {
+    match typed_row_get_int(row, column_index) {
+        Ok(value) => value == expected,
+        Err(_) => false,
+    }
+}
+
+fn typed_row_float_is(row: PgTypedRow, column_index: Int, expected: Float) -> Bool {
+    match typed_row_get_float(row, column_index) {
+        Ok(value) => value == expected,
+        Err(_) => false,
+    }
+}
+
+fn typed_row_numeric_is(row: PgTypedRow, column_index: Int, expected: String) -> Bool {
+    match typed_row_get_numeric(row, column_index) {
+        Ok(value) => string_equals(value, expected),
+        Err(_) => false,
+    }
+}
+
+fn typed_row_text_is(row: PgTypedRow, column_index: Int, expected: String) -> Bool {
+    match typed_row_get_text(row, column_index) {
+        Ok(value) => string_equals(value, expected),
+        Err(_) => false,
+    }
+}
+
+fn typed_row_bytes_is(row: PgTypedRow, column_index: Int, expected: Bytes) -> Bool {
+    match typed_row_get_bytes(row, column_index) {
+        Ok(value) => bytes_equal(value, expected),
+        Err(_) => false,
+    }
+}
+
+fn typed_row_json_is(row: PgTypedRow, column_index: Int, expected: String) -> Bool {
+    match typed_row_get_json(row, column_index) {
+        Ok(value) => string_equals(value, expected),
+        Err(_) => false,
+    }
+}
+
+fn typed_row_jsonb_contains(row: PgTypedRow, column_index: Int, expected_fragment: String) -> Bool {
+    match typed_row_get_jsonb(row, column_index) {
+        Ok(value) => string.contains(value, expected_fragment),
+        Err(_) => false,
+    }
+}
+
+fn typed_row_uuid_is(row: PgTypedRow, column_index: Int, expected: String) -> Bool {
+    match typed_row_get_uuid(row, column_index) {
+        Ok(value) => string_equals(value, expected),
+        Err(_) => false,
+    }
+}
+
+fn typed_row_date_is(row: PgTypedRow, column_index: Int, expected: String) -> Bool {
+    match typed_row_get_date(row, column_index) {
+        Ok(value) => string_equals(value, expected),
+        Err(_) => false,
+    }
+}
+
+fn typed_row_time_is(row: PgTypedRow, column_index: Int, expected: String) -> Bool {
+    match typed_row_get_time(row, column_index) {
+        Ok(value) => string_equals(value, expected),
+        Err(_) => false,
+    }
+}
+
+fn typed_row_timestamp_is(row: PgTypedRow, column_index: Int, expected: String) -> Bool {
+    match typed_row_get_timestamp(row, column_index) {
+        Ok(value) => string_equals(value, expected),
+        Err(_) => false,
+    }
+}
+
+fn typed_row_timestamptz_contains(row: PgTypedRow, column_index: Int, expected_fragment: String) -> Bool {
+    match typed_row_get_timestamptz(row, column_index) {
+        Ok(value) => string.contains(value, expected_fragment),
+        Err(_) => false,
+    }
+}
+
+fn option_string_equals(value: Option[String], expected: String) -> Bool {
+    match value {
+        Some(v) => string_equals(v, expected),
+        None => false,
+    }
+}
+
+fn option_int_equals(value: Option[Int], expected: Int) -> Bool {
+    match value {
+        Some(v) => v == expected,
+        None => false,
+    }
+}
+
+fn option_bool_equals(value: Option[Bool], expected: Bool) -> Bool {
+    match value {
+        Some(v) => v == expected,
+        None => false,
+    }
+}
+
+fn option_float_contains(value: Option[Float], expected_fragment: String) -> Bool {
+    match value {
+        Some(v) => string.contains(string.float_to_string(v), expected_fragment),
+        None => false,
+    }
+}
+
+fn some_float(value: Float) -> Option[Float] {
+    Some(value)
+}
+
+fn option_bytes_text_equals(value: Option[Bytes], expected: String) -> Bool {
+    match value {
+        Some(v) => string_equals(bytes.to_string_lossy(v), expected),
+        None => false,
+    }
+}
+
+fn u8_from_int(value: Int) -> UInt8 {
+    if value <= 0 {
+        0u8
+    } else {
+        let mut out: UInt8 = 0u8;
+        let mut remaining = value;
+        while remaining > 0 && out < 255u8 {
+            out = out + 1u8;
+            remaining = remaining - 1;
+        };
+        out
+    }
+}
+
+fn u8_values(values: Vec[Int]) -> Vec[UInt8] {
+    let mut out: Vec[UInt8] = vec.new_vec();
+    let mut i = 0;
+    while i < values.len {
+        let raw = match vec.get(values, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        out = vec.push(out, u8_from_int(raw));
+        i = i + 1;
+    };
+    out
+}
+
+fn typed_value_is_text_array_len(value: PgValue, expected_len: Int) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            TextArray(values) => values.len == expected_len,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn typed_value_is_point_1_2(value: PgValue) -> Bool {
+    match value {
+        Scalar(v) => match v {
+            Point(point) => point.x == 1.0 && point.y == 2.0,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn main() -> Int effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+    client = must_client(ping(client), client);
+    let dropped = must_simple_query(client, "DROP TABLE IF EXISTS full_ops_items");
+    print_result("drop table", dropped.result);
+    client = dropped.client;
+    let created = must_simple_query(client, "CREATE TABLE full_ops_items (id SERIAL PRIMARY KEY, name TEXT NOT NULL, qty INT NOT NULL, note TEXT NULL)");
+    print_result("create table", created.result);
+    client = created.client;
+    let inserted_a = must_simple_query(client, "INSERT INTO full_ops_items (name, qty, note) VALUES ('Alice', 3, 'seed-a')");
+    print_result("insert Alice", inserted_a.result);
+    client = inserted_a.client;
+    let inserted_b = must_simple_query(client, "INSERT INTO full_ops_items (name, qty, note) VALUES ('Bob', 7, 'seed-b')");
+    print_result("insert Bob", inserted_b.result);
+    client = inserted_b.client;
+    let updated = must_execute(client, "UPDATE full_ops_items SET qty = qty + 5 WHERE name = 'Alice'");
+    print_result("update via execute()", updated.result);
+    client = updated.client;
+    let prepared = must_prepare(client, "ins_full_ops", "INSERT INTO full_ops_items (name, qty, note) VALUES ($1, $2, $3)");
+    client = prepared.client;
+    let prepared_insert_1 = must_execute_prepared(client, "ins_full_ops", params3(Some("Carol"), Some("8"), Some("prepared-1")));
+    print_result("prepared insert #1", prepared_insert_1.result);
+    client = prepared_insert_1.client;
+    let typed_params = vec.append(
+        vec.append(vec.vec_of(ParamText("Dave")), vec.vec_of(ParamInt(9))),
+        vec.vec_of(param_from_text(None()))
+    );
+    let prepared_insert_2 = must_execute_prepared_typed(client, "ins_full_ops", typed_params);
+    print_result("prepared insert #2 typed params (NULL note)", prepared_insert_2.result);
+    client = prepared_insert_2.client;
+    let legacy_bridge_params = params3(Some("Eve"), Some("10"), Some("legacy-bridge"));
+    let prepared_insert_3 = must_execute_prepared_typed(client, "ins_full_ops", params_from_text(legacy_bridge_params));
+    print_result("prepared insert #3 legacy->typed bridge", prepared_insert_3.result);
+    client = prepared_insert_3.client;
+    let ptype_007_sql = "SELECT pg_typeof($1) AS left_type, pg_typeof($2) AS right_type, COALESCE($1, $2) IS NULL AS both_null";
+    let ptype_007_null_param: PgParam = DbNull();
+    let ptype_007_hint_params = vec.append(vec.vec_of(ptype_007_null_param), vec.vec_of(ptype_007_null_param));
+    let ptype_007_type_hints = vec.append(vec.vec_of(pg_oid_text()), vec.vec_of(pg_oid_text()));
+    let prepared_ptype_007 = must_prepare_with_param_hints(
+        client,
+        "sel_full_ops_ptype_007",
+        ptype_007_sql,
+        ptype_007_hint_params,
+        ptype_007_type_hints
+    );
+    client = prepared_ptype_007.client;
+    let ptype_007_oid0 = match vec.get(prepared_ptype_007.statement.parameter_type_oids, 0) {
+        Some(v) => v,
+        None => 0,
+    };
+    let ptype_007_oid1 = match vec.get(prepared_ptype_007.statement.parameter_type_oids, 1) {
+        Some(v) => v,
+        None => 0,
+    };
+    let _ptype_007_meta_ok = ensure(
+        ptype_007_oid0 == pg_oid_text() && ptype_007_oid1 == pg_oid_text(),
+        "ptype-007 prepared hints should pin both params to text"
+    );
+    let ptype_007_exec_params = vec.append(vec.vec_of(ptype_007_null_param), vec.vec_of(ptype_007_null_param));
+    let ptype_007_rows = must_execute_prepared_typed_rows(client, "sel_full_ops_ptype_007", ptype_007_exec_params);
+    client = ptype_007_rows.client;
+    let ptype_007_row = typed_result_row_or_empty(ptype_007_rows.result, 0);
+    let _ptype_007_left_type_ok = ensure(
+        typed_row_text_is(ptype_007_row, 0, "text"),
+        "ptype-007 left_type should decode to text"
+    );
+    let _ptype_007_right_type_ok = ensure(
+        typed_row_text_is(ptype_007_row, 1, "text"),
+        "ptype-007 right_type should decode to text"
+    );
+    let _ptype_007_null_ok = ensure(
+        typed_row_bool_is(ptype_007_row, 2, true),
+        "ptype-007 null-heavy polymorphic COALESCE should remain stable"
+    );
+    client = must_client(close_prepared(client, "sel_full_ops_ptype_007"), client);
+    client = must_client(close_prepared(client, "ins_full_ops"), client);
+    let dropped_typed_payloads = must_simple_query(client, "DROP TABLE IF EXISTS full_ops_typed_payloads");
+    print_result("drop typed payload table", dropped_typed_payloads.result);
+    client = dropped_typed_payloads.client;
+    let created_typed_payloads = must_simple_query(client, "CREATE TABLE full_ops_typed_payloads (id SERIAL PRIMARY KEY, payload_bytea BYTEA, payload_json JSON, payload_jsonb JSONB, payload_uuid UUID, payload_ts TIMESTAMP)");
+    print_result("create typed payload table", created_typed_payloads.result);
+    client = created_typed_payloads.client;
+    let prepared_typed_payloads = must_prepare(
+        client,
+        "ins_full_ops_typed",
+        "INSERT INTO full_ops_typed_payloads (payload_bytea, payload_json, payload_jsonb, payload_uuid, payload_ts) VALUES ($1, $2, $3, $4, $5)"
+    );
+    client = prepared_typed_payloads.client;
+    let payload_values: Vec[UInt8] = u8_values(vec.append(
+        vec.append(vec.vec_of(0), vec.vec_of(255)),
+        vec.append(vec.vec_of(16), vec.vec_of(42))
+    ));
+    let payload_bytes = match bytes.from_byte_values(payload_values) {
+        Ok(v) => v,
+        Err(_) => bytes.empty(),
+    };
+    let typed_payload_params = vec.append(
+        vec.append(
+            vec.append(
+                vec.append(vec.vec_of(ParamBytes(payload_bytes)), vec.vec_of(ParamJson("{\"k\":\"v\"}"))),
+                vec.vec_of(ParamJsonb("{\"n\":2}"))
+            ),
+            vec.vec_of(ParamUuid("550e8400-e29b-41d4-a716-446655440000"))
+        ),
+        vec.vec_of(ParamTimestamp("2026-01-02 03:04:05"))
+    );
+    let typed_payload_insert_1 = must_execute_prepared_typed(client, "ins_full_ops_typed", typed_payload_params);
+    print_result("prepared insert typed payload #1", typed_payload_insert_1.result);
+    client = typed_payload_insert_1.client;
+    let null_param: PgParam = DbNull();
+    let typed_payload_null_params = vec.append(
+        vec.append(
+            vec.append(
+                vec.append(vec.vec_of(null_param), vec.vec_of(null_param)),
+                vec.vec_of(null_param)
+            ),
+            vec.vec_of(null_param)
+        ),
+        vec.vec_of(null_param)
+    );
+    let typed_payload_insert_2 = must_execute_prepared_typed(client, "ins_full_ops_typed", typed_payload_null_params);
+    print_result("prepared insert typed payload #2 NULLs", typed_payload_insert_2.result);
+    client = typed_payload_insert_2.client;
+    let typed_payload_hex = must_simple_query(client, "SELECT encode(payload_bytea, 'hex') FROM full_ops_typed_payloads WHERE payload_uuid = '550e8400-e29b-41d4-a716-446655440000' LIMIT 1");
+    let _typed_hex_ok = ensure(string_equals(first_cell_text(typed_payload_hex.result), "00ff102a"), "typed payload bytea hex must roundtrip");
+    client = typed_payload_hex.client;
+    let typed_payload_json = must_simple_query(client, "SELECT payload_json->>'k' FROM full_ops_typed_payloads WHERE payload_uuid = '550e8400-e29b-41d4-a716-446655440000' LIMIT 1");
+    let _typed_json_ok = ensure(string_equals(first_cell_text(typed_payload_json.result), "v"), "typed payload json value must roundtrip");
+    client = typed_payload_json.client;
+    let typed_payload_jsonb = must_simple_query(client, "SELECT payload_jsonb->>'n' FROM full_ops_typed_payloads WHERE payload_uuid = '550e8400-e29b-41d4-a716-446655440000' LIMIT 1");
+    let _typed_jsonb_ok = ensure(string_equals(first_cell_text(typed_payload_jsonb.result), "2"), "typed payload jsonb value must roundtrip");
+    client = typed_payload_jsonb.client;
+    let typed_payload_uuid = must_simple_query(client, "SELECT payload_uuid::text FROM full_ops_typed_payloads WHERE payload_uuid = '550e8400-e29b-41d4-a716-446655440000' LIMIT 1");
+    let _typed_uuid_ok = ensure(string_equals(first_cell_text(typed_payload_uuid.result), "550e8400-e29b-41d4-a716-446655440000"), "typed payload uuid must roundtrip");
+    client = typed_payload_uuid.client;
+    let typed_payload_ts = must_simple_query(client, "SELECT to_char(payload_ts, 'YYYY-MM-DD HH24:MI:SS') FROM full_ops_typed_payloads WHERE payload_uuid = '550e8400-e29b-41d4-a716-446655440000' LIMIT 1");
+    let _typed_ts_ok = ensure(string_equals(first_cell_text(typed_payload_ts.result), "2026-01-02 03:04:05"), "typed payload timestamp must roundtrip");
+    client = typed_payload_ts.client;
+    let typed_payload_nulls = must_simple_query(client, "SELECT ((payload_bytea IS NULL)::int + (payload_json IS NULL)::int + (payload_jsonb IS NULL)::int + (payload_uuid IS NULL)::int + (payload_ts IS NULL)::int) FROM full_ops_typed_payloads WHERE payload_uuid IS NULL LIMIT 1");
+    let _typed_null_ok = ensure(first_cell_int(typed_payload_nulls.result, -1) == 5, "typed payload null row must preserve NULLs");
+    client = typed_payload_nulls.client;
+    let prepared_binary_probe = must_prepare(
+        client,
+        "sel_full_ops_typed_binary",
+        "SELECT payload_bytea, 12345.6789::numeric AS payload_numeric, payload_ts, payload_uuid FROM full_ops_typed_payloads WHERE payload_uuid = $1::uuid LIMIT 1"
+    );
+    client = prepared_binary_probe.client;
+    let binary_probe_params = vec.vec_of(ParamUuid("550e8400-e29b-41d4-a716-446655440000"));
+    let binary_probe = must_execute_prepared_typed_rows(client, "sel_full_ops_typed_binary", binary_probe_params);
+    client = binary_probe.client;
+    let binary_probe_c0_meta = match vec.get(binary_probe.result.columns, 0) {
+        Some(v) => v,
+        None => fallback_column(),
+    };
+    let binary_probe_c1_meta = match vec.get(binary_probe.result.columns, 1) {
+        Some(v) => v,
+        None => fallback_column(),
+    };
+    let binary_probe_c2_meta = match vec.get(binary_probe.result.columns, 2) {
+        Some(v) => v,
+        None => fallback_column(),
+    };
+    let binary_probe_c3_meta = match vec.get(binary_probe.result.columns, 3) {
+        Some(v) => v,
+        None => fallback_column(),
+    };
+    let _binary_meta_ok = ensure(
+        pg_is_binary_format(binary_probe_c0_meta.format_code)
+            && pg_is_binary_format(binary_probe_c1_meta.format_code)
+            && pg_is_binary_format(binary_probe_c2_meta.format_code)
+            && pg_is_binary_format(binary_probe_c3_meta.format_code),
+        "binary typed prepared probe should return binary-format columns"
+    );
+    let binary_probe_row = typed_result_row_or_empty(binary_probe.result, 0);
+    let _binary_probe_bytea_ok = ensure(
+        typed_row_bytes_is(binary_probe_row, 0, payload_bytes),
+        "binary typed prepared probe failed for bytea"
+    );
+    let _binary_probe_numeric_ok = ensure(
+        typed_row_numeric_is(binary_probe_row, 1, "12345.6789"),
+        "binary typed prepared probe failed for numeric"
+    );
+    let _binary_probe_timestamp_ok = ensure(
+        typed_row_timestamp_is(binary_probe_row, 2, "2026-01-02 03:04:05"),
+        "binary typed prepared probe failed for timestamp"
+    );
+    let _binary_probe_uuid_ok = ensure(
+        typed_row_uuid_is(binary_probe_row, 3, "550e8400-e29b-41d4-a716-446655440000"),
+        "binary typed prepared probe failed for uuid"
+    );
+    client = must_client(close_prepared(client, "sel_full_ops_typed_binary"), client);
+    let typed_scalar_probe = must_simple_query_typed(
+        client,
+        "SELECT true AS bool_col, (-42)::int4 AS int_col, 3.5::float8 AS float_col, 12345.6789::numeric AS numeric_col, 'plain-text'::text AS text_col, payload_bytea, payload_json, payload_jsonb, payload_uuid, DATE '2026-01-02' AS date_col, TIME '03:04:05' AS time_col, payload_ts AS timestamp_col, TIMESTAMPTZ '2026-01-02 03:04:05+00' AS timestamptz_col FROM full_ops_typed_payloads WHERE payload_uuid = '550e8400-e29b-41d4-a716-446655440000' LIMIT 1"
+    );
+    client = typed_scalar_probe.client;
+    let typed_scalar_row = typed_result_row_or_empty(typed_scalar_probe.result, 0);
+    let _typed_scalar_bool_ok = ensure(
+        typed_row_bool_is(typed_scalar_row, 0, true),
+        "typed scalar decode failed for bool"
+    );
+    let _typed_scalar_int_ok = ensure(
+        typed_row_int_is(typed_scalar_row, 1, -42),
+        "typed scalar decode failed for int4"
+    );
+    let _typed_scalar_float_ok = ensure(
+        typed_row_float_is(typed_scalar_row, 2, 3.5),
+        "typed scalar decode failed for float8"
+    );
+    let _typed_scalar_numeric_ok = ensure(
+        typed_row_numeric_is(typed_scalar_row, 3, "12345.6789"),
+        "typed scalar decode failed for numeric"
+    );
+    let _typed_scalar_text_ok = ensure(
+        typed_row_text_is(typed_scalar_row, 4, "plain-text"),
+        "typed scalar decode failed for text"
+    );
+    let _typed_scalar_bytea_ok = ensure(
+        typed_row_bytes_is(typed_scalar_row, 5, payload_bytes),
+        "typed scalar decode failed for bytea"
+    );
+    let _typed_scalar_json_ok = ensure(
+        typed_row_json_is(typed_scalar_row, 6, "{\"k\":\"v\"}"),
+        "typed scalar decode failed for json"
+    );
+    let _typed_scalar_jsonb_ok = ensure(
+        typed_row_jsonb_contains(typed_scalar_row, 7, "\"n\""),
+        "typed scalar decode failed for jsonb"
+    );
+    let _typed_scalar_uuid_ok = ensure(
+        typed_row_uuid_is(typed_scalar_row, 8, "550e8400-e29b-41d4-a716-446655440000"),
+        "typed scalar decode failed for uuid"
+    );
+    let _typed_scalar_date_ok = ensure(
+        typed_row_date_is(typed_scalar_row, 9, "2026-01-02"),
+        "typed scalar decode failed for date"
+    );
+    let _typed_scalar_time_ok = ensure(
+        typed_row_time_is(typed_scalar_row, 10, "03:04:05"),
+        "typed scalar decode failed for time"
+    );
+    let _typed_scalar_timestamp_ok = ensure(
+        typed_row_timestamp_is(typed_scalar_row, 11, "2026-01-02 03:04:05"),
+        "typed scalar decode failed for timestamp"
+    );
+    let _typed_scalar_timestamptz_ok = ensure(
+        typed_row_timestamptz_contains(typed_scalar_row, 12, "2026-01-02"),
+        "typed scalar decode failed for timestamptz"
+    );
+
+    let prepared_ptype_020 = must_prepare(
+        client,
+        "sel_full_ops_ptype_020_temporal_network",
+        "SELECT $1::date AS d, $2::time AS t, $3::timetz AS tz, $4::timestamp AS ts, $5::timestamptz AS tstz, $6::inet AS inet_col, $7::cidr AS cidr_col, $8::macaddr AS mac_col"
+    );
+    client = prepared_ptype_020.client;
+    let ptype_020_oids = prepared_ptype_020.statement.parameter_type_oids;
+    let _ptype_020_oids_ok = ensure(
+        match vec.get(ptype_020_oids, 0) { Some(v) => v, None => 0 } == pg_oid_date()
+            && match vec.get(ptype_020_oids, 1) { Some(v) => v, None => 0 } == pg_oid_time()
+            && match vec.get(ptype_020_oids, 2) { Some(v) => v, None => 0 } == pg_oid_timetz()
+            && match vec.get(ptype_020_oids, 3) { Some(v) => v, None => 0 } == pg_oid_timestamp()
+            && match vec.get(ptype_020_oids, 4) { Some(v) => v, None => 0 } == pg_oid_timestamptz()
+            && match vec.get(ptype_020_oids, 5) { Some(v) => v, None => 0 } == pg_oid_inet()
+            && match vec.get(ptype_020_oids, 6) { Some(v) => v, None => 0 } == pg_oid_cidr()
+            && match vec.get(ptype_020_oids, 7) { Some(v) => v, None => 0 } == pg_oid_macaddr(),
+        "ptype-020 prepared parameter OIDs should resolve for temporal/network families"
+    );
+    let ptype_020_params = vec.append(
+        vec.append(
+            vec.append(
+                vec.append(
+                    vec.append(
+                        vec.append(
+                            vec.append(
+                                vec.vec_of(ParamDate("2026-01-02")),
+                                vec.vec_of(ParamTime("03:04:05"))
+                            ),
+                            vec.vec_of(ParamTimetz("03:04:05+05:30"))
+                        ),
+                        vec.vec_of(ParamTimestamp("2026-01-02 03:04:05"))
+                    ),
+                    vec.vec_of(ParamTimestamptz("2026-01-02 03:04:05+00"))
+                ),
+                vec.vec_of(ParamInet("192.168.1.2"))
+            ),
+            vec.vec_of(ParamCidr("10.20.0.0/16"))
+        ),
+        vec.vec_of(ParamMacaddr("08:00:2b:01:02:03"))
+    );
+    let ptype_020_rows = must_execute_prepared_typed_rows(client, "sel_full_ops_ptype_020_temporal_network", ptype_020_params);
+    client = ptype_020_rows.client;
+    let mut ptype_020_binary_meta_ok = true;
+    let mut ptype_020_meta_i = 0;
+    while ptype_020_meta_i < 8 && ptype_020_binary_meta_ok {
+        let meta = match vec.get(ptype_020_rows.result.columns, ptype_020_meta_i) {
+            Some(v) => v,
+            None => fallback_column(),
+        };
+        if pg_is_binary_format(meta.format_code) {
+            ptype_020_binary_meta_ok = ptype_020_binary_meta_ok;
+        } else {
+            ptype_020_binary_meta_ok = false;
+        };
+        ptype_020_meta_i = ptype_020_meta_i + 1;
+    };
+    let _ptype_020_binary_meta_ok = ensure(
+        ptype_020_binary_meta_ok,
+        "ptype-020 query should return binary column formats for temporal/network families"
+    );
+    let ptype_020_row = typed_result_row_or_empty(ptype_020_rows.result, 0);
+    let _ptype_020_date_ok = ensure(
+        typed_row_date_is(ptype_020_row, 0, "2026-01-02"),
+        "ptype-020 typed decode failed for date"
+    );
+    let _ptype_020_time_ok = ensure(
+        typed_row_time_is(ptype_020_row, 1, "03:04:05"),
+        "ptype-020 typed decode failed for time"
+    );
+    let _ptype_020_timetz_ok = ensure(
+        match typed_row_get_timetz(ptype_020_row, 2) {
+            Ok(v) => string.contains(v, "03:04:05") && string.contains(v, "+05:30"),
+            Err(_) => false,
+        },
+        "ptype-020 typed decode failed for timetz"
+    );
+    let _ptype_020_timestamp_ok = ensure(
+        typed_row_timestamp_is(ptype_020_row, 3, "2026-01-02 03:04:05"),
+        "ptype-020 typed decode failed for timestamp"
+    );
+    let _ptype_020_timestamptz_ok = ensure(
+        typed_row_timestamptz_contains(ptype_020_row, 4, "2026-01-02"),
+        "ptype-020 typed decode failed for timestamptz"
+    );
+    let _ptype_020_inet_ok = ensure(
+        match typed_row_get_inet(ptype_020_row, 5) {
+            Ok(v) => string.len(v) == string.len("192.168.1.2") && string.contains(v, "192.168.1.2"),
+            Err(_) => false,
+        },
+        "ptype-020 typed decode failed for inet"
+    );
+    let _ptype_020_cidr_ok = ensure(
+        match typed_row_get_cidr(ptype_020_row, 6) {
+            Ok(v) => string.len(v) == string.len("10.20.0.0/16") && string.contains(v, "10.20.0.0/16"),
+            Err(_) => false,
+        },
+        "ptype-020 typed decode failed for cidr"
+    );
+    let _ptype_020_macaddr_ok = ensure(
+        match typed_row_get_macaddr(ptype_020_row, 7) {
+            Ok(v) => string.len(v) == string.len("08:00:2b:01:02:03") && string.contains(v, "08:00:2b:01:02:03"),
+            Err(_) => false,
+        },
+        "ptype-020 typed decode failed for macaddr"
+    );
+    client = must_client(close_prepared(client, "sel_full_ops_ptype_020_temporal_network"), client);
+
+    let prepared_ptype_020_parity = must_prepare(
+        client,
+        "sel_full_ops_ptype_020_parity",
+        "SELECT $1::int4range, $2::tsrange, $3::int4multirange, $4::bool[], $5::int2[], $6::int8[], $7::bytea[], $8::date[], $9::timestamptz[], $10::inet[], $11::text[], $12::int4[], $13::uuid[], $14::timestamp[], $15::jsonb[], $16::text[][], $17::int4[][], $18::point, $19::line, $20::lseg, $21::box, $22::path, $23::polygon, $24::circle"
+    );
+    client = prepared_ptype_020_parity.client;
+    let ptype_020_parity_oids = prepared_ptype_020_parity.statement.parameter_type_oids;
+    let _ptype_020_parity_oids_ok = ensure(
+        match vec.get(ptype_020_parity_oids, 0) { Some(v) => v, None => 0 } == pg_oid_int4_range()
+            && match vec.get(ptype_020_parity_oids, 1) { Some(v) => v, None => 0 } == pg_oid_ts_range()
+            && match vec.get(ptype_020_parity_oids, 2) { Some(v) => v, None => 0 } == pg_oid_int4_multirange()
+            && match vec.get(ptype_020_parity_oids, 3) { Some(v) => v, None => 0 } == pg_oid_bool_array()
+            && match vec.get(ptype_020_parity_oids, 4) { Some(v) => v, None => 0 } == pg_oid_int2_array()
+            && match vec.get(ptype_020_parity_oids, 5) { Some(v) => v, None => 0 } == pg_oid_int8_array()
+            && match vec.get(ptype_020_parity_oids, 6) { Some(v) => v, None => 0 } == pg_oid_bytea_array()
+            && match vec.get(ptype_020_parity_oids, 7) { Some(v) => v, None => 0 } == pg_oid_date_array()
+            && match vec.get(ptype_020_parity_oids, 8) { Some(v) => v, None => 0 } == pg_oid_timestamptz_array()
+            && match vec.get(ptype_020_parity_oids, 9) { Some(v) => v, None => 0 } == pg_oid_inet_array()
+            && match vec.get(ptype_020_parity_oids, 10) { Some(v) => v, None => 0 } == pg_oid_text_array()
+            && match vec.get(ptype_020_parity_oids, 11) { Some(v) => v, None => 0 } == pg_oid_int4_array()
+            && match vec.get(ptype_020_parity_oids, 12) { Some(v) => v, None => 0 } == pg_oid_uuid_array()
+            && match vec.get(ptype_020_parity_oids, 13) { Some(v) => v, None => 0 } == pg_oid_timestamp_array()
+            && match vec.get(ptype_020_parity_oids, 14) { Some(v) => v, None => 0 } == pg_oid_jsonb_array()
+            && match vec.get(ptype_020_parity_oids, 15) { Some(v) => v, None => 0 } == pg_oid_text_array()
+            && match vec.get(ptype_020_parity_oids, 16) { Some(v) => v, None => 0 } == pg_oid_int4_array()
+            && match vec.get(ptype_020_parity_oids, 17) { Some(v) => v, None => 0 } == pg_oid_point()
+            && match vec.get(ptype_020_parity_oids, 18) { Some(v) => v, None => 0 } == pg_oid_line()
+            && match vec.get(ptype_020_parity_oids, 19) { Some(v) => v, None => 0 } == pg_oid_lseg()
+            && match vec.get(ptype_020_parity_oids, 20) { Some(v) => v, None => 0 } == pg_oid_box()
+            && match vec.get(ptype_020_parity_oids, 21) { Some(v) => v, None => 0 } == pg_oid_path()
+            && match vec.get(ptype_020_parity_oids, 22) { Some(v) => v, None => 0 } == pg_oid_polygon()
+            && match vec.get(ptype_020_parity_oids, 23) { Some(v) => v, None => 0 } == pg_oid_circle(),
+        "ptype-020 parity prepared parameter OIDs should resolve for range/array/geometric families"
+    );
+
+    let ptype_020_int4_range = PgRange {
+        empty: false,
+        lower: Inclusive("1"),
+        upper: Exclusive("10"),
+    };
+    let ptype_020_ts_range = PgRange {
+        empty: false,
+        lower: Inclusive("2026-01-02 03:04:05"),
+        upper: Exclusive("2026-01-03 03:04:05"),
+    };
+    let ptype_020_mr = vec.append(vec.vec_of(ptype_020_int4_range), vec.vec_of(PgRange {
+        empty: false,
+        lower: Inclusive("20"),
+        upper: Exclusive("30"),
+    }));
+
+    let ptype_020_none_text: Option[String] = None();
+    let ptype_020_none_int: Option[Int] = None();
+    let ptype_020_none_bool: Option[Bool] = None();
+    let ptype_020_none_bytes: Option[Bytes] = None();
+
+    let ptype_020_bool_values = vec.append(
+        vec.append(vec.vec_of(Some(true)), vec.vec_of(ptype_020_none_bool)),
+        vec.vec_of(Some(false))
+    );
+    let ptype_020_int2_values = vec.append(
+        vec.append(vec.vec_of(Some(7)), vec.vec_of(ptype_020_none_int)),
+        vec.vec_of(Some(-2))
+    );
+    let ptype_020_int8_values = vec.append(
+        vec.append(vec.vec_of(Some(123456789012)), vec.vec_of(ptype_020_none_int)),
+        vec.vec_of(Some(0 - 42))
+    );
+    let ptype_020_bytea_values = vec.append(
+        vec.append(vec.vec_of(Some(bytes.from_string("ab"))), vec.vec_of(ptype_020_none_bytes)),
+        vec.vec_of(Some(bytes.from_string("z")))
+    );
+    let ptype_020_date_values = vec.append(
+        vec.append(vec.vec_of(Some("2026-01-02")), vec.vec_of(ptype_020_none_text)),
+        vec.vec_of(Some("2026-01-03"))
+    );
+    let ptype_020_tstz_values = vec.append(
+        vec.append(vec.vec_of(Some("2026-01-02 03:04:05+00")), vec.vec_of(ptype_020_none_text)),
+        vec.vec_of(Some("2026-01-03 03:04:05+00"))
+    );
+    let ptype_020_inet_values = vec.append(
+        vec.append(vec.vec_of(Some("10.0.0.1")), vec.vec_of(ptype_020_none_text)),
+        vec.vec_of(Some("10.0.0.0/24"))
+    );
+    let ptype_020_text_values = vec.append(
+        vec.append(vec.vec_of(Some("alpha")), vec.vec_of(ptype_020_none_text)),
+        vec.vec_of(Some("beta"))
+    );
+    let ptype_020_int_values = vec.append(
+        vec.append(vec.vec_of(Some(1)), vec.vec_of(ptype_020_none_int)),
+        vec.vec_of(Some(2))
+    );
+    let ptype_020_uuid_values = vec.append(
+        vec.append(vec.vec_of(Some("550e8400-e29b-41d4-a716-446655440000")), vec.vec_of(ptype_020_none_text)),
+        vec.vec_of(Some("550e8400-e29b-41d4-a716-446655440001"))
+    );
+    let ptype_020_timestamp_values = vec.append(
+        vec.append(vec.vec_of(Some("2026-01-02 03:04:05")), vec.vec_of(ptype_020_none_text)),
+        vec.vec_of(Some("2026-01-03 03:04:05"))
+    );
+    let ptype_020_jsonb_values = vec.append(
+        vec.append(vec.vec_of(Some("{\"k\":1}")), vec.vec_of(ptype_020_none_text)),
+        vec.vec_of(Some("{\"k\":2}"))
+    );
+    let ptype_020_text_row1 = vec.append(vec.vec_of(Some("a")), vec.vec_of(ptype_020_none_text));
+    let ptype_020_text_row2 = vec.append(vec.vec_of(Some("b")), vec.vec_of(Some("cc")));
+    let ptype_020_int_row1 = vec.append(vec.vec_of(Some(1)), vec.vec_of(ptype_020_none_int));
+    let ptype_020_int_row2 = vec.append(vec.vec_of(Some(2)), vec.vec_of(Some(3)));
+
+    let ptype_020_p1 = PgPoint { x: 1.0, y: 2.0 };
+    let ptype_020_p2 = PgPoint { x: 3.0, y: 4.0 };
+    let ptype_020_p3 = PgPoint { x: 5.0, y: 6.0 };
+    let ptype_020_path_points = vec.append(vec.append(vec.vec_of(ptype_020_p1), vec.vec_of(ptype_020_p2)), vec.vec_of(ptype_020_p3));
+
+    let mut ptype_020_parity_params: Vec[PgParam] = vec.new_vec();
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamInt4Range(ptype_020_int4_range));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamTsRange(ptype_020_ts_range));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamInt4MultiRange(ptype_020_mr));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamBoolArray(ptype_020_bool_values));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamInt2Array(ptype_020_int2_values));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamInt8Array(ptype_020_int8_values));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamByteaArray(ptype_020_bytea_values));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamDateArray(ptype_020_date_values));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamTimestamptzArray(ptype_020_tstz_values));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamInetArray(ptype_020_inet_values));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamTextArray(ptype_020_text_values));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamIntArray(ptype_020_int_values));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamUuidArray(ptype_020_uuid_values));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamTimestampArray(ptype_020_timestamp_values));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamJsonbArray(ptype_020_jsonb_values));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamTextArray2D(vec.append(vec.vec_of(ptype_020_text_row1), vec.vec_of(ptype_020_text_row2))));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamIntArray2D(vec.append(vec.vec_of(ptype_020_int_row1), vec.vec_of(ptype_020_int_row2))));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamPoint(ptype_020_p1));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamLine(PgLine { a: 1.0, b: 0.0 - 1.0, c: 0.0 }));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamLseg(PgLseg { p1: ptype_020_p1, p2: ptype_020_p2 }));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamBox(PgBox { high: ptype_020_p2, low: ptype_020_p1 }));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamPath(PgPath { closed: false, points: ptype_020_path_points }));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamPolygon(PgPolygon {
+        points: vec.append(vec.append(vec.vec_of(ptype_020_p1), vec.vec_of(ptype_020_p2)), vec.vec_of(ptype_020_p3)),
+    }));
+    ptype_020_parity_params = vec.push(ptype_020_parity_params, ParamCircle(PgCircle { center: ptype_020_p1, radius: 3.0 }));
+
+    let ptype_020_parity_rows = must_execute_prepared_typed_rows(client, "sel_full_ops_ptype_020_parity", ptype_020_parity_params);
+    client = ptype_020_parity_rows.client;
+    let mut ptype_020_parity_binary_meta_ok = true;
+    let mut ptype_020_parity_meta_i = 0;
+    while ptype_020_parity_meta_i < 24 && ptype_020_parity_binary_meta_ok {
+        let meta = match vec.get(ptype_020_parity_rows.result.columns, ptype_020_parity_meta_i) {
+            Some(v) => v,
+            None => fallback_column(),
+        };
+        if pg_is_binary_format(meta.format_code) {
+            ptype_020_parity_binary_meta_ok = ptype_020_parity_binary_meta_ok;
+        } else {
+            ptype_020_parity_binary_meta_ok = false;
+        };
+        ptype_020_parity_meta_i = ptype_020_parity_meta_i + 1;
+    };
+    let _ptype_020_parity_binary_meta_ok = ensure(
+        ptype_020_parity_binary_meta_ok,
+        "ptype-020 parity query should return binary column formats for range/array/geometric families"
+    );
+    let ptype_020_parity_row = typed_result_row_or_empty(ptype_020_parity_rows.result, 0);
+    let _ptype_020_parity_range_ok = ensure(
+        match typed_row_get_int4_range(ptype_020_parity_row, 0) {
+            Ok(r) => !r.empty
+                && match r.lower {
+                    Inclusive(v) => string_equals(v, "1"),
+                    _ => false,
+                }
+                && match r.upper {
+                    Exclusive(v) => string_equals(v, "10"),
+                    _ => false,
+                },
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for int4range"
+    );
+    let _ptype_020_parity_tsrange_ok = ensure(
+        match typed_row_get_ts_range(ptype_020_parity_row, 1) {
+            Ok(v) => !v.empty,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for tsrange"
+    );
+    let _ptype_020_parity_multirange_ok = ensure(
+        match typed_row_get_int4_multirange(ptype_020_parity_row, 2) {
+            Ok(v) => v.len == 2,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for int4multirange"
+    );
+    let _ptype_020_parity_bool_array_ok = ensure(
+        match typed_row_get_bool_array(ptype_020_parity_row, 3) {
+            Ok(v) => v.len == 3,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for bool[]"
+    );
+    let _ptype_020_parity_int2_array_ok = ensure(
+        match typed_row_get_int2_array(ptype_020_parity_row, 4) {
+            Ok(v) => v.len == 3,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for int2[]"
+    );
+    let _ptype_020_parity_int8_array_ok = ensure(
+        match typed_row_get_int8_array(ptype_020_parity_row, 5) {
+            Ok(v) => v.len == 3,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for int8[]"
+    );
+    let _ptype_020_parity_bytea_array_ok = ensure(
+        match typed_row_get_bytea_array(ptype_020_parity_row, 6) {
+            Ok(v) => v.len == 3 && option_bytes_text_equals(match vec.get(v, 0) { Some(x) => x, None => None() }, "ab"),
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for bytea[]"
+    );
+    let _ptype_020_parity_date_array_ok = ensure(
+        match typed_row_get_date_array(ptype_020_parity_row, 7) {
+            Ok(v) => v.len == 3,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for date[]"
+    );
+    let _ptype_020_parity_tstz_array_ok = ensure(
+        match typed_row_get_timestamptz_array(ptype_020_parity_row, 8) {
+            Ok(v) => v.len == 3,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for timestamptz[]"
+    );
+    let _ptype_020_parity_inet_array_ok = ensure(
+        match typed_row_get_inet_array(ptype_020_parity_row, 9) {
+            Ok(v) => v.len == 3,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for inet[]"
+    );
+    let _ptype_020_parity_text_array_ok = ensure(
+        match typed_row_get_text_array(ptype_020_parity_row, 10) {
+            Ok(v) => v.len == 3,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for text[]"
+    );
+    let _ptype_020_parity_int_array_ok = ensure(
+        match typed_row_get_int_array(ptype_020_parity_row, 11) {
+            Ok(v) => v.len == 3,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for int4[]"
+    );
+    let _ptype_020_parity_uuid_array_ok = ensure(
+        match typed_row_get_uuid_array(ptype_020_parity_row, 12) {
+            Ok(v) => v.len == 3,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for uuid[]"
+    );
+    let _ptype_020_parity_timestamp_array_ok = ensure(
+        match typed_row_get_timestamp_array(ptype_020_parity_row, 13) {
+            Ok(v) => v.len == 3,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for timestamp[]"
+    );
+    let _ptype_020_parity_jsonb_array_ok = ensure(
+        match typed_row_get_jsonb_array(ptype_020_parity_row, 14) {
+            Ok(v) => v.len == 3,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for jsonb[]"
+    );
+    let _ptype_020_parity_text_2d_ok = ensure(
+        match typed_row_get_text_array2d(ptype_020_parity_row, 15) {
+            Ok(v) => v.len == 2,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for text[][]"
+    );
+    let _ptype_020_parity_int_2d_ok = ensure(
+        match typed_row_get_int_array2d(ptype_020_parity_row, 16) {
+            Ok(v) => v.len == 2,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for int4[][]"
+    );
+    let _ptype_020_parity_point_ok = ensure(
+        match typed_row_get_point(ptype_020_parity_row, 17) {
+            Ok(v) => v.x == 1.0 && v.y == 2.0,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for point"
+    );
+    let _ptype_020_parity_line_ok = ensure(
+        match typed_row_get_line(ptype_020_parity_row, 18) {
+            Ok(v) => v.a == 1.0 && v.b == 0.0 - 1.0 && v.c == 0.0,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for line"
+    );
+    let _ptype_020_parity_lseg_ok = ensure(
+        match typed_row_get_lseg(ptype_020_parity_row, 19) {
+            Ok(v) => v.p1.x == 1.0 && v.p2.y == 4.0,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for lseg"
+    );
+    let _ptype_020_parity_box_ok = ensure(
+        match typed_row_get_box(ptype_020_parity_row, 20) {
+            Ok(v) => v.high.x == 3.0 && v.low.y == 2.0,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for box"
+    );
+    let _ptype_020_parity_path_ok = ensure(
+        match typed_row_get_path(ptype_020_parity_row, 21) {
+            Ok(v) => !v.closed && v.points.len == 3,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for path"
+    );
+    let _ptype_020_parity_polygon_ok = ensure(
+        match typed_row_get_polygon(ptype_020_parity_row, 22) {
+            Ok(v) => v.points.len == 3,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for polygon"
+    );
+    let _ptype_020_parity_circle_ok = ensure(
+        match typed_row_get_circle(ptype_020_parity_row, 23) {
+            Ok(v) => v.center.x == 1.0 && v.radius == 3.0,
+            Err(_) => false,
+        },
+        "ptype-020 parity typed decode failed for circle"
+    );
+    client = must_client(close_prepared(client, "sel_full_ops_ptype_020_parity"), client);
+
+    let prepared_ptype_018 = must_prepare(
+        client,
+        "sel_full_ops_ptype_018_arrays",
+        "SELECT $1::bool[] AS bool_arr, $2::int2[] AS int2_arr, $3::int8[] AS int8_arr, $4::float4[] AS float4_arr, $5::float8[] AS float8_arr, $6::numeric[] AS numeric_arr, $7::bytea[] AS bytea_arr, $8::date[] AS date_arr, $9::timestamptz[] AS tstz_arr, $10::inet[] AS inet_arr, $11::text[][] AS text_2d, $12::int4[][] AS int_2d"
+    );
+    client = prepared_ptype_018.client;
+    let ptype_018_oids = prepared_ptype_018.statement.parameter_type_oids;
+    let _ptype_018_oids_ok = ensure(
+        match vec.get(ptype_018_oids, 0) { Some(v) => v, None => 0 } == pg_oid_bool_array()
+            && match vec.get(ptype_018_oids, 1) { Some(v) => v, None => 0 } == pg_oid_int2_array()
+            && match vec.get(ptype_018_oids, 2) { Some(v) => v, None => 0 } == pg_oid_int8_array()
+            && match vec.get(ptype_018_oids, 3) { Some(v) => v, None => 0 } == pg_oid_float4_array()
+            && match vec.get(ptype_018_oids, 4) { Some(v) => v, None => 0 } == pg_oid_float8_array()
+            && match vec.get(ptype_018_oids, 5) { Some(v) => v, None => 0 } == pg_oid_numeric_array()
+            && match vec.get(ptype_018_oids, 6) { Some(v) => v, None => 0 } == pg_oid_bytea_array()
+            && match vec.get(ptype_018_oids, 7) { Some(v) => v, None => 0 } == pg_oid_date_array()
+            && match vec.get(ptype_018_oids, 8) { Some(v) => v, None => 0 } == pg_oid_timestamptz_array()
+            && match vec.get(ptype_018_oids, 9) { Some(v) => v, None => 0 } == pg_oid_inet_array()
+            && match vec.get(ptype_018_oids, 10) { Some(v) => v, None => 0 } == pg_oid_text_array()
+            && match vec.get(ptype_018_oids, 11) { Some(v) => v, None => 0 } == pg_oid_int4_array(),
+        "ptype-018 prepared array parameter OIDs must resolve deterministically"
+    );
+    let ptype_018_none_text: Option[String] = None();
+    let ptype_018_none_int: Option[Int] = None();
+    let ptype_018_none_bool: Option[Bool] = None();
+    let ptype_018_none_float: Option[Float] = None();
+    let ptype_018_none_bytes: Option[Bytes] = None();
+    let ptype_018_bool_values = vec.append(
+        vec.append(vec.vec_of(Some(true)), vec.vec_of(ptype_018_none_bool)),
+        vec.vec_of(Some(false))
+    );
+    let ptype_018_int2_values = vec.append(
+        vec.append(vec.vec_of(Some(7)), vec.vec_of(ptype_018_none_int)),
+        vec.vec_of(Some(-2))
+    );
+    let ptype_018_int8_values = vec.append(
+        vec.append(vec.vec_of(Some(9001)), vec.vec_of(ptype_018_none_int)),
+        vec.vec_of(Some(-123456))
+    );
+    let ptype_018_float4_values = vec.append(
+        vec.append(vec.vec_of(some_float(1.25)), vec.vec_of(ptype_018_none_float)),
+        vec.vec_of(some_float(-2.5))
+    );
+    let ptype_018_float8_values = vec.append(
+        vec.append(vec.vec_of(some_float(123.5)), vec.vec_of(ptype_018_none_float)),
+        vec.vec_of(some_float(-0.25))
+    );
+    let ptype_018_numeric_values = vec.append(
+        vec.append(vec.vec_of(Some("123.45")), vec.vec_of(ptype_018_none_text)),
+        vec.vec_of(Some("-0.5"))
+    );
+    let ptype_018_bytea_values = vec.append(
+        vec.append(vec.vec_of(Some(bytes.from_string("aa"))), vec.vec_of(ptype_018_none_bytes)),
+        vec.vec_of(Some(bytes.from_string("bb")))
+    );
+    let ptype_018_date_values = vec.append(
+        vec.append(vec.vec_of(Some("2026-01-02")), vec.vec_of(ptype_018_none_text)),
+        vec.vec_of(Some("2026-12-31"))
+    );
+    let ptype_018_tstz_values = vec.append(
+        vec.append(vec.vec_of(Some("2026-01-02 03:04:05+00")), vec.vec_of(ptype_018_none_text)),
+        vec.vec_of(Some("2026-12-31 23:59:59+00"))
+    );
+    let ptype_018_inet_values = vec.append(
+        vec.append(vec.vec_of(Some("10.0.0.1/32")), vec.vec_of(ptype_018_none_text)),
+        vec.vec_of(Some("192.168.1.0/24"))
+    );
+    let ptype_018_text_row1 = vec.append(vec.vec_of(Some("r1c1")), vec.vec_of(ptype_018_none_text));
+    let ptype_018_text_row2 = vec.append(vec.vec_of(Some("r2c1")), vec.vec_of(Some("r2,c2")));
+    let ptype_018_int_row1 = vec.append(vec.vec_of(Some(1)), vec.vec_of(ptype_018_none_int));
+    let ptype_018_int_row2 = vec.append(vec.vec_of(Some(2)), vec.vec_of(Some(3)));
+    let ptype_018_params = vec.append(
+        vec.append(
+            vec.append(
+                vec.append(
+                    vec.append(
+                        vec.append(
+                            vec.append(
+                                vec.append(
+                                    vec.append(
+                                        vec.append(
+                                            vec.append(vec.vec_of(ParamBoolArray(ptype_018_bool_values)), vec.vec_of(ParamInt2Array(ptype_018_int2_values))),
+                                            vec.vec_of(ParamInt8Array(ptype_018_int8_values))
+                                        ),
+                                        vec.vec_of(ParamFloat4Array(ptype_018_float4_values))
+                                    ),
+                                    vec.vec_of(ParamFloat8Array(ptype_018_float8_values))
+                                ),
+                                vec.vec_of(ParamNumericArray(ptype_018_numeric_values))
+                            ),
+                            vec.vec_of(ParamByteaArray(ptype_018_bytea_values))
+                        ),
+                        vec.vec_of(ParamDateArray(ptype_018_date_values))
+                    ),
+                    vec.vec_of(ParamTimestamptzArray(ptype_018_tstz_values))
+                ),
+                vec.vec_of(ParamInetArray(ptype_018_inet_values))
+            ),
+            vec.vec_of(ParamTextArray2D(vec.append(vec.vec_of(ptype_018_text_row1), vec.vec_of(ptype_018_text_row2))))
+        ),
+        vec.vec_of(ParamIntArray2D(vec.append(vec.vec_of(ptype_018_int_row1), vec.vec_of(ptype_018_int_row2))))
+    );
+    let ptype_018_rows = must_execute_prepared_typed_rows(client, "sel_full_ops_ptype_018_arrays", ptype_018_params);
+    client = ptype_018_rows.client;
+    let ptype_018_row = typed_result_row_or_empty(ptype_018_rows.result, 0);
+    let _ptype_018_bool_ok = ensure(
+        match typed_row_get_bool_array(ptype_018_row, 0) {
+            Ok(values) => values.len == 3
+                && option_bool_equals(match vec.get(values, 0) { Some(v) => v, None => None() }, true)
+                && match vec.get(values, 1) { Some(v) => match v { None => true, _ => false }, None => false }
+                && option_bool_equals(match vec.get(values, 2) { Some(v) => v, None => None() }, false),
+            Err(_) => false,
+        },
+        "ptype-018 typed decode for bool[] with NULL elements failed"
+    );
+    let _ptype_018_int2_ok = ensure(
+        match typed_row_get_int2_array(ptype_018_row, 1) {
+            Ok(values) => values.len == 3
+                && option_int_equals(match vec.get(values, 0) { Some(v) => v, None => None() }, 7)
+                && match vec.get(values, 1) { Some(v) => match v { None => true, _ => false }, None => false }
+                && option_int_equals(match vec.get(values, 2) { Some(v) => v, None => None() }, -2),
+            Err(_) => false,
+        },
+        "ptype-018 typed decode for int2[] with NULL elements failed"
+    );
+    let _ptype_018_int8_ok = ensure(
+        match typed_row_get_int8_array(ptype_018_row, 2) {
+            Ok(values) => values.len == 3
+                && option_int_equals(match vec.get(values, 0) { Some(v) => v, None => None() }, 9001)
+                && match vec.get(values, 1) { Some(v) => match v { None => true, _ => false }, None => false }
+                && option_int_equals(match vec.get(values, 2) { Some(v) => v, None => None() }, -123456),
+            Err(_) => false,
+        },
+        "ptype-018 typed decode for int8[] with NULL elements failed"
+    );
+    let _ptype_018_float4_ok = ensure(
+        match typed_row_get_float4_array(ptype_018_row, 3) {
+            Ok(values) => values.len == 3
+                && option_float_contains(match vec.get(values, 0) { Some(v) => v, None => None() }, "1.25")
+                && match vec.get(values, 1) { Some(v) => match v { None => true, _ => false }, None => false }
+                && option_float_contains(match vec.get(values, 2) { Some(v) => v, None => None() }, "-2.5"),
+            Err(_) => false,
+        },
+        "ptype-018 typed decode for float4[] with NULL elements failed"
+    );
+    let _ptype_018_float8_ok = ensure(
+        match typed_row_get_float8_array(ptype_018_row, 4) {
+            Ok(values) => values.len == 3
+                && option_float_contains(match vec.get(values, 0) { Some(v) => v, None => None() }, "123.5")
+                && match vec.get(values, 1) { Some(v) => match v { None => true, _ => false }, None => false }
+                && option_float_contains(match vec.get(values, 2) { Some(v) => v, None => None() }, "-0.25"),
+            Err(_) => false,
+        },
+        "ptype-018 typed decode for float8[] with NULL elements failed"
+    );
+    let _ptype_018_numeric_ok = ensure(
+        match typed_row_get_numeric_array(ptype_018_row, 5) {
+            Ok(values) => values.len == 3
+                && option_string_equals(match vec.get(values, 0) { Some(v) => v, None => None() }, "123.45")
+                && match vec.get(values, 1) { Some(v) => match v { None => true, _ => false }, None => false }
+                && option_string_equals(match vec.get(values, 2) { Some(v) => v, None => None() }, "-0.5"),
+            Err(_) => false,
+        },
+        "ptype-018 typed decode for numeric[] with NULL elements failed"
+    );
+    let _ptype_018_bytea_ok = ensure(
+        match typed_row_get_bytea_array(ptype_018_row, 6) {
+            Ok(values) => values.len == 3
+                && option_bytes_text_equals(match vec.get(values, 0) { Some(v) => v, None => None() }, "aa")
+                && match vec.get(values, 1) { Some(v) => match v { None => true, _ => false }, None => false }
+                && option_bytes_text_equals(match vec.get(values, 2) { Some(v) => v, None => None() }, "bb"),
+            Err(_) => false,
+        },
+        "ptype-018 typed decode for bytea[] with NULL elements failed"
+    );
+    let _ptype_018_date_ok = ensure(
+        match typed_row_get_date_array(ptype_018_row, 7) {
+            Ok(values) => values.len == 3
+                && option_string_equals(match vec.get(values, 0) { Some(v) => v, None => None() }, "2026-01-02")
+                && match vec.get(values, 1) { Some(v) => match v { None => true, _ => false }, None => false }
+                && option_string_equals(match vec.get(values, 2) { Some(v) => v, None => None() }, "2026-12-31"),
+            Err(_) => false,
+        },
+        "ptype-018 typed decode for date[] with NULL elements failed"
+    );
+    let _ptype_018_tstz_ok = ensure(
+        match typed_row_get_timestamptz_array(ptype_018_row, 8) {
+            Ok(values) => values.len == 3
+                && match vec.get(values, 0) { Some(v) => match v { Some(text) => string.contains(text, "2026-01-02"), _ => false }, None => false }
+                && match vec.get(values, 1) { Some(v) => match v { None => true, _ => false }, None => false }
+                && match vec.get(values, 2) { Some(v) => match v { Some(text) => string.contains(text, "2026-12-31"), _ => false }, None => false },
+            Err(_) => false,
+        },
+        "ptype-018 typed decode for timestamptz[] with NULL elements failed"
+    );
+    let _ptype_018_inet_ok = ensure(
+        match typed_row_get_inet_array(ptype_018_row, 9) {
+            Ok(values) => values.len == 3
+                && match vec.get(values, 0) {
+                    Some(v) => option_string_equals(v, "10.0.0.1/32") || option_string_equals(v, "10.0.0.1"),
+                    None => false,
+                }
+                && match vec.get(values, 1) { Some(v) => match v { None => true, _ => false }, None => false }
+                && option_string_equals(match vec.get(values, 2) { Some(v) => v, None => None() }, "192.168.1.0/24"),
+            Err(_) => false,
+        },
+        "ptype-018 typed decode for inet[] with NULL elements failed"
+    );
+    let _ptype_018_text_2d_ok = ensure(
+        match typed_row_get_text_array2d(ptype_018_row, 10) {
+            Ok(rows) => rows.len == 2
+                && match vec.get(rows, 0) {
+                    Some(r0) => r0.len == 2
+                        && option_string_equals(match vec.get(r0, 0) { Some(v) => v, None => None() }, "r1c1")
+                        && match vec.get(r0, 1) { Some(v) => match v { None => true, _ => false }, None => false },
+                    None => false,
+                }
+                && match vec.get(rows, 1) {
+                    Some(r1) => r1.len == 2
+                        && option_string_equals(match vec.get(r1, 0) { Some(v) => v, None => None() }, "r2c1")
+                        && option_string_equals(match vec.get(r1, 1) { Some(v) => v, None => None() }, "r2,c2"),
+                    None => false,
+                },
+            Err(_) => false,
+        },
+        "ptype-018 typed decode for text[][] failed"
+    );
+    let _ptype_018_int_2d_ok = ensure(
+        match typed_row_get_int_array2d(ptype_018_row, 11) {
+            Ok(rows) => rows.len == 2
+                && match vec.get(rows, 0) {
+                    Some(r0) => r0.len == 2
+                        && option_int_equals(match vec.get(r0, 0) { Some(v) => v, None => None() }, 1)
+                        && match vec.get(r0, 1) { Some(v) => match v { None => true, _ => false }, None => false },
+                    None => false,
+                }
+                && match vec.get(rows, 1) {
+                    Some(r1) => r1.len == 2
+                        && option_int_equals(match vec.get(r1, 0) { Some(v) => v, None => None() }, 2)
+                        && option_int_equals(match vec.get(r1, 1) { Some(v) => v, None => None() }, 3),
+                    None => false,
+                },
+            Err(_) => false,
+        },
+        "ptype-018 typed decode for int4[][] failed"
+    );
+    client = must_client(close_prepared(client, "sel_full_ops_ptype_018_arrays"), client);
+    client = must_client(close_prepared(client, "ins_full_ops_typed"), client);
+    let before_tx = must_simple_query(client, "SELECT count(*) FROM full_ops_items");
+    let count_before_tx = first_cell_int(before_tx.result, -1);
+    let _before_ok = ensure(count_before_tx == 5, "expected 5 rows before transactions");
+    client = before_tx.client;
+    client = must_client(begin(client), client);
+    let rollback_insert = must_simple_query(client, "INSERT INTO full_ops_items (name, qty, note) VALUES ('RollbackUser', 1, 'will-rollback')");
+    client = rollback_insert.client;
+    client = must_client(rollback(client), client);
+    let after_rollback = must_simple_query(client, "SELECT count(*) FROM full_ops_items");
+    let count_after_rollback = first_cell_int(after_rollback.result, -1);
+    let _rollback_ok = ensure(count_after_rollback == count_before_tx, "rollback must preserve row count");
+    client = after_rollback.client;
+    client = must_client(begin(client), client);
+    let commit_insert = must_simple_query(client, "INSERT INTO full_ops_items (name, qty, note) VALUES ('CommitUser', 2, 'will-commit')");
+    client = commit_insert.client;
+    client = must_client(commit(client), client);
+    let after_commit = must_simple_query(client, "SELECT count(*) FROM full_ops_items");
+    let count_after_commit = first_cell_int(after_commit.result, -1);
+    let _commit_ok = ensure(count_after_commit == count_before_tx + 1, "commit must increase row count");
+    client = after_commit.client;
+    let selected = must_simple_query(client, "SELECT id, name, qty, note FROM full_ops_items ORDER BY id");
+    print_result("select all rows", selected.result);
+    client = selected.client;
+
+    let copy_out_started = must_open_copy_out(
+        client,
+        "COPY (SELECT name, qty FROM full_ops_items ORDER BY id LIMIT 3) TO STDOUT WITH (FORMAT CSV, HEADER true)"
+    );
+    client = copy_out_started.client;
+    let mut copy_out_stream = copy_out_started.copy;
+    let mut copy_out_done = false;
+    let mut copy_out_bytes = bytes.empty();
+    let mut copy_out_rows = 0;
+    while !copy_out_done {
+        let copy_step = must_read_copy_out(client, copy_out_stream);
+        client = copy_step.client;
+        copy_out_stream = copy_step.copy;
+        copy_out_bytes = bytes.concat(copy_out_bytes, copy_step.chunk);
+        copy_out_done = copy_step.done;
+        if copy_step.done {
+            copy_out_rows = copy_step.affected_rows;
+        } else {
+            copy_out_rows = copy_out_rows;
+        };
+    };
+    let copy_out_text = bytes.to_string_lossy(copy_out_bytes);
+    let _copy_out_header_ok = ensure(string.contains(copy_out_text, "name,qty"), "copy out header mismatch");
+    let _copy_out_row_ok = ensure(string.contains(copy_out_text, "Alice,8"), "copy out payload mismatch");
+    let _copy_out_count_ok = ensure(copy_out_rows == 3, "copy out row count mismatch");
+
+    let dropped_copy_in = must_simple_query(client, "DROP TABLE IF EXISTS full_ops_copy_in");
+    client = dropped_copy_in.client;
+    let created_copy_in = must_simple_query(client, "CREATE TABLE full_ops_copy_in (name TEXT NOT NULL, qty INT NOT NULL)");
+    client = created_copy_in.client;
+    let copy_in_started = must_open_copy_in(client, "COPY full_ops_copy_in (name, qty) FROM STDIN WITH (FORMAT text)");
+    client = copy_in_started.client;
+    let copy_in_w1 = must_write_copy_in(client, copy_in_started.copy, bytes.from_string("copy-a\t10\ncopy-b\t20\n"));
+    client = copy_in_w1.client;
+    let copy_in_done = must_finish_copy_in(client, copy_in_w1.copy);
+    client = copy_in_done.client;
+    let _copy_in_rows_ok = ensure(copy_in_done.result.affected_rows == 2, "copy in row count mismatch");
+    let copy_in_count = must_simple_query(client, "SELECT count(*) FROM full_ops_copy_in");
+    client = copy_in_count.client;
+    let _copy_in_count_ok = ensure(first_cell_int(copy_in_count.result, -1) == 2, "copy in table count mismatch");
+
+    let copy_in_fail_started = must_open_copy_in(client, "COPY full_ops_copy_in (name, qty) FROM STDIN WITH (FORMAT text)");
+    client = copy_in_fail_started.client;
+    let copy_in_fail_w = must_write_copy_in(client, copy_in_fail_started.copy, bytes.from_string("copy-fail\t99\n"));
+    client = copy_in_fail_w.client;
+    let copy_in_failed = must_fail_copy_in(client, copy_in_fail_w.copy, "full-example-abort");
+    client = copy_in_failed.client;
+    let _copy_in_fail_msg_ok = ensure(string.contains(copy_in_failed.error.message, "full-example-abort"), "copy in fail message mismatch");
+    let copy_in_after_fail_count = must_simple_query(client, "SELECT count(*) FROM full_ops_copy_in");
+    client = copy_in_after_fail_count.client;
+    let _copy_in_fail_count_ok = ensure(first_cell_int(copy_in_after_fail_count.result, -1) == 2, "copy in fail should not persist row");
+    let dropped_copy_in_end = must_simple_query(client, "DROP TABLE IF EXISTS full_ops_copy_in");
+    client = dropped_copy_in_end.client;
+
+    let typed_probe = must_simple_query_typed(
+        client,
+        "SELECT ARRAY['alpha', NULL, 'beta']::text[] AS arr_col, '[1,10)'::int4range AS range_col, point(1,2) AS geom_col"
+    );
+    client = typed_probe.client;
+    let arr_col = match vec.get(typed_probe.result.columns, 0) {
+        Some(v) => v,
+        None => fallback_column(),
+    };
+    let arr_family_ok = match pg_oid_codec_family(arr_col.type_oid) {
+        OidCodecArray() => true,
+        _ => false,
+    };
+    let _arr_meta_ok = ensure(
+        arr_col.type_oid == pg_oid_text_array() && pg_is_text_format(arr_col.format_code) && arr_family_ok,
+        "typed OID registry metadata check failed for text[]"
+    );
+    let range_col = match vec.get(typed_probe.result.columns, 1) {
+        Some(v) => v,
+        None => fallback_column(),
+    };
+    let range_family_ok = match pg_oid_codec_family(range_col.type_oid) {
+        OidCodecRange() => true,
+        _ => false,
+    };
+    let _range_meta_ok = ensure(
+        range_col.type_oid == pg_oid_int4_range() && range_family_ok,
+        "typed OID registry metadata check failed for int4range"
+    );
+    let geom_col = match vec.get(typed_probe.result.columns, 2) {
+        Some(v) => v,
+        None => fallback_column(),
+    };
+    let geom_family_ok = match pg_oid_codec_family(geom_col.type_oid) {
+        OidCodecGeometry() => true,
+        _ => false,
+    };
+    let _geom_meta_ok = ensure(
+        geom_col.type_oid == pg_oid_point() && geom_family_ok,
+        "typed OID registry metadata check failed for point"
+    );
+    let typed_probe_row = typed_result_row_or_empty(typed_probe.result, 0);
+    let typed_probe_arr = typed_row_value_or_db_null(typed_probe_row, 0);
+    let _typed_arr_ok = ensure(
+        typed_value_is_text_array_len(typed_probe_arr, 3),
+        "typed OID-aware decode failed for text[]"
+    );
+    let typed_probe_range = typed_row_value_or_db_null(typed_probe_row, 1);
+    let _typed_range_ok = ensure(
+        typed_value_is_int4_range_1_10(typed_probe_range),
+        "typed OID-aware decode failed for int4range"
+    );
+    let typed_probe_geom = typed_row_value_or_db_null(typed_probe_row, 2);
+    let _typed_geom_ok = ensure(
+        typed_value_is_point_1_2(typed_probe_geom),
+        "typed OID-aware decode failed for point"
+    );
+    let deleted = must_simple_query(client, "DELETE FROM full_ops_items WHERE name = 'Alice'");
+    print_result("delete Alice", deleted.result);
+    client = deleted.client;
+    let final_count = must_simple_query(client, "SELECT count(*) FROM full_ops_items");
+    let count_final = first_cell_int(final_count.result, -1);
+    let _final_ok = ensure(count_final == count_before_tx, "final row count must match pre-transaction count");
+    client = final_count.client;
+    let closed_client = match close(client) {
+        Ok(v) => v,
+        Err(err) => panic_close_error(err, client),
+    };
+    let _close_ok = ensure(closed_client.closed, "close() should mark the client as closed");
+    println_str("full_database_ops example completed successfully");
+    0
+}
