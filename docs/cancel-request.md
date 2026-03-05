@@ -22,8 +22,22 @@
 ## Operational Notes
 
 - PostgreSQL does not send a response on the cancel connection; cancel is fire-and-forget.
-- The target query reports cancellation on its own connection (typically SQLSTATE `57014`, e.g. `canceling statement due to user request`).
+- `cancel_request(client)` returning `Ok(client)` only confirms the cancel frame was sent.
+- Cancellation is confirmed only on the target query connection (typically SQLSTATE `57014`, e.g. `canceling statement due to user request`).
 - If the target query already finished, cancel has no effect.
+
+## Live Verification Semantics (`PCTRL-001` current)
+
+- Start a long-running in-flight `COPY OUT` query via `open_copy_out(...)` on the target client.
+- Build a control client with the same backend pid/key and call `cancel_request(control)`.
+- Continue reading the target stream with bounded attempts to verify:
+  - cancel path does not corrupt stream state
+  - query does not unexpectedly complete during verification window
+  - edge failures are deterministic:
+    - closed client returns `Closed`
+    - missing backend key data returns `Protocol(\"cancel request requires backend pid and backend key\")`
+
+Strict SQLSTATE `57014` confirmation remains tracked as the final `PCTRL-001` completion criterion.
 
 ## Current Limitations
 

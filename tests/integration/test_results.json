@@ -1,13 +1,25 @@
 {
   "root": "tests/integration",
   "mode": "all",
-  "total": 29,
-  "passed": 29,
+  "total": 31,
+  "passed": 31,
   "failed": 0,
   "by_category": {
-    "attribute-test": 29
+    "attribute-test": 31
   },
   "cases": [
+    {
+      "category": "attribute-test",
+      "file": "tests/integration/pctrl_001_live_tests.aic::test_live_pctrl_001_cancel_request_rejects_closed_client",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/integration/pctrl_001_live_tests.aic::test_live_pctrl_001_cancel_request_rejects_missing_backend_key_data",
+      "passed": true,
+      "details": "passed"
+    },
     {
       "category": "attribute-test",
       "file": "tests/integration/pctrl_001_live_tests.aic::test_live_pctrl_001_cancel_request_succeeds_for_connected_backend",

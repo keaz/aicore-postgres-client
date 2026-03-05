@@ -1,11 +1,11 @@
 {
   "root": "tests/unit",
   "mode": "all",
-  "total": 76,
-  "passed": 76,
+  "total": 84,
+  "passed": 84,
   "failed": 0,
   "by_category": {
-    "attribute-test": 76
+    "attribute-test": 84
   },
   "cases": [
     {
@@ -268,6 +268,24 @@
     },
     {
       "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_022_decode_origin_classifies_builtin_extension_and_fallback",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_022_strict_policy_detects_and_blocks_fallback_values",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/core_tests.aic::test_ptype_022_strict_policy_success_and_failure_paths",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
       "file": "tests/unit/core_tests.aic::test_scram_flow_and_server_verify",
       "passed": true,
       "details": "passed"
@@ -401,6 +419,36 @@
     {
       "category": "attribute-test",
       "file": "tests/unit/pobs_001_tests.aic::test_pobs_001_server_error_helper_constructors_keep_defaults",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pobs_002_tests.aic::test_pobs_002_retryable_backcompat_and_opt_in_server_hints",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pobs_002_tests.aic::test_pobs_002_server_error_helpers_classify_special_cases",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pobs_002_tests.aic::test_pobs_002_sqlstate_class_mapping_is_stable",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pobs_002_tests.aic::test_pobs_002_sqlstate_retry_hints_cover_retryable_conditions",
+      "passed": true,
+      "details": "passed"
+    },
+    {
+      "category": "attribute-test",
+      "file": "tests/unit/pobs_002_tests.aic::test_pobs_002_sqlstate_retry_hints_reject_non_retryable_conditions",
       "passed": true,
       "details": "passed"
     },

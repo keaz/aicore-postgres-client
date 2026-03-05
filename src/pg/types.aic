@@ -206,6 +206,12 @@ pub struct PgTypedResult {
     pub rows: Vec[PgTypedRow],
 }
 
+pub enum PgTypedDecodeOrigin {
+    NativeBuiltin,
+    ExtensionCodec,
+    FallbackTextUnsupported,
+}
+
 pub enum PgParam {
     DbNull,
     ParamBool(Bool),
@@ -3787,6 +3793,137 @@ pub fn typed_row_value_at(row: PgTypedRow, column_index: Int) -> Result[PgValue,
             None => Err(typed_index_out_of_bounds_error("column", column_index, row.values.len)),
         }
     }
+}
+
+fn typed_column_at(columns: Vec[PgColumn], column_index: Int) -> Result[PgColumn, String] {
+    if column_index < 0 || column_index >= columns.len {
+        Err(typed_index_out_of_bounds_error("column", column_index, columns.len))
+    } else {
+        match vec.get(columns, column_index) {
+            Some(column) => Ok(column),
+            None => Err(typed_index_out_of_bounds_error("column", column_index, columns.len)),
+        }
+    }
+}
+
+fn typed_text_is_native_builtin_for_column(text: String, column: PgColumn) -> Bool {
+    match decode_builtin_by_oid_and_format(text, column.type_oid, column.format_code) {
+        Some(decoded) => match decoded {
+            Text(decoded_text) => types_string_equals(decoded_text, text),
+            _ => false,
+        },
+        None => false,
+    }
+}
+
+fn typed_decode_origin_for_value(value: PgValue, column: PgColumn) -> PgTypedDecodeOrigin {
+    match value {
+        DbNull() => NativeBuiltin(),
+        Scalar(scalar) => match scalar {
+            ExtensionValue(_) => ExtensionCodec(),
+            Text(text) => if typed_text_is_native_builtin_for_column(text, column) {
+                NativeBuiltin()
+            } else {
+                FallbackTextUnsupported()
+            },
+            _ => NativeBuiltin(),
+        },
+    }
+}
+
+fn typed_decode_origin_is_fallback(origin: PgTypedDecodeOrigin) -> Bool {
+    match origin {
+        FallbackTextUnsupported() => true,
+        _ => false,
+    }
+}
+
+pub fn typed_row_decode_origin_at(row: PgTypedRow, columns: Vec[PgColumn], column_index: Int) -> Result[PgTypedDecodeOrigin, String] {
+    let column_raw = typed_column_at(columns, column_index);
+    match column_raw {
+        Ok(column) => match typed_row_value_at(row, column_index) {
+            Ok(value) => Ok(typed_decode_origin_for_value(value, column)),
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_result_decode_origin_at(result: PgTypedResult, row_index: Int, column_index: Int) -> Result[PgTypedDecodeOrigin, String] {
+    if row_index < 0 || row_index >= result.rows.len {
+        Err(typed_index_out_of_bounds_error("row", row_index, result.rows.len))
+    } else {
+        match vec.get(result.rows, row_index) {
+            Some(row) => typed_row_decode_origin_at(row, result.columns, column_index),
+            None => Err(typed_index_out_of_bounds_error("row", row_index, result.rows.len)),
+        }
+    }
+}
+
+pub fn typed_row_is_fallback_value_at(row: PgTypedRow, columns: Vec[PgColumn], column_index: Int) -> Result[Bool, String] {
+    match typed_row_decode_origin_at(row, columns, column_index) {
+        Ok(origin) => Ok(typed_decode_origin_is_fallback(origin)),
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_result_is_fallback_value_at(result: PgTypedResult, row_index: Int, column_index: Int) -> Result[Bool, String] {
+    match typed_result_decode_origin_at(result, row_index, column_index) {
+        Ok(origin) => Ok(typed_decode_origin_is_fallback(origin)),
+        Err(err) => Err(err),
+    }
+}
+
+pub fn typed_row_has_fallback_values(row: PgTypedRow, columns: Vec[PgColumn]) -> Bool {
+    if row.values.len != columns.len {
+        true
+    } else {
+        let mut has_fallback = false;
+        let mut i = 0;
+        while i < columns.len && !has_fallback {
+            let raw = typed_row_is_fallback_value_at(row, columns, i);
+            has_fallback = match raw {
+                Ok(value) => value,
+                Err(_) => true,
+            };
+            i = i + 1;
+        };
+        has_fallback
+    }
+}
+
+pub fn typed_result_has_fallback_values(result: PgTypedResult) -> Bool {
+    let mut has_fallback = false;
+    let mut row_index = 0;
+    while row_index < result.rows.len && !has_fallback {
+        let row = match vec.get(result.rows, row_index) {
+            Some(v) => v,
+            None => empty_typed_row(),
+        };
+        if row.values.len != result.columns.len {
+            has_fallback = true;
+        } else {
+            let mut column_index = 0;
+            while column_index < result.columns.len && !has_fallback {
+                let raw = typed_result_is_fallback_value_at(result, row_index, column_index);
+                has_fallback = match raw {
+                    Ok(value) => value,
+                    Err(_) => true,
+                };
+                column_index = column_index + 1;
+            };
+        };
+        row_index = row_index + 1;
+    };
+    has_fallback
+}
+
+pub fn typed_row_is_strict_safe(row: PgTypedRow, columns: Vec[PgColumn]) -> Bool {
+    !typed_row_has_fallback_values(row, columns)
+}
+
+pub fn typed_result_is_strict_safe(result: PgTypedResult) -> Bool {
+    !typed_result_has_fallback_values(result)
 }
 
 pub fn typed_row_get_bool(row: PgTypedRow, column_index: Int) -> Result[Bool, String] {

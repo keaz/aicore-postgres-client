@@ -1,0 +1,172 @@
+module pg.tests.unit.pobs_002;
+
+import std.net;
+import std.string;
+import pg.errors;
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn server_error_with_code(code: String) -> PgServerError {
+    PgServerError {
+        severity: "ERROR",
+        severity_localized: "ERROR",
+        code: code,
+        message: "simulated server error",
+        detail: "",
+        hint: "",
+        position: "",
+        internal_position: "",
+        internal_query: "",
+        where_context: "",
+        schema: "",
+        table: "",
+        column: "",
+        datatype: "",
+        constraint: "",
+        file: "",
+        source_line: "",
+        routine: "",
+    }
+}
+
+#[test]
+fn test_pobs_002_sqlstate_class_mapping_is_stable() -> () {
+    let tx_ok = match sqlstate_class("40001") {
+        TransactionRollback() => true,
+        _ => false,
+    };
+    let conn_ok = match sqlstate_class("08006") {
+        ConnectionException() => true,
+        _ => false,
+    };
+    let integrity_ok = match sqlstate_class("23505") {
+        IntegrityConstraintViolation() => true,
+        _ => false,
+    };
+    let unknown_ok = match sqlstate_class("Z") {
+        Unknown() => true,
+        _ => false,
+    };
+
+    assert(tx_ok && conn_ok && integrity_ok && unknown_ok);
+}
+
+#[test]
+fn test_pobs_002_sqlstate_retry_hints_cover_retryable_conditions() -> () {
+    let serialization = classify_sqlstate("40001");
+    let deadlock = classify_sqlstate("40P01");
+    let connection = classify_sqlstate("08001");
+    let too_many_connections = classify_sqlstate("53300");
+    let cannot_connect_now = classify_sqlstate("57P03");
+
+    let serialization_ok = serialization.retryable
+        && string_equals(serialization.sqlstate, "40001")
+        && string_equals(serialization.sqlstate_class_code, "40")
+        && match serialization.retry_hint {
+            SerializationFailure() => true,
+            _ => false,
+        };
+
+    let deadlock_ok = deadlock.retryable
+        && string_equals(deadlock.sqlstate, "40p01")
+        && string_equals(deadlock.sqlstate_class_code, "40")
+        && match deadlock.retry_hint {
+            DeadlockDetected() => true,
+            _ => false,
+        };
+
+    let connection_ok = connection.retryable
+        && string_equals(connection.sqlstate_class_code, "08")
+        && match connection.retry_hint {
+            ConnectionException() => true,
+            _ => false,
+        };
+
+    let too_many_connections_ok = too_many_connections.retryable
+        && string_equals(too_many_connections.sqlstate_class_code, "53")
+        && match too_many_connections.retry_hint {
+            TooManyConnections() => true,
+            _ => false,
+        };
+
+    let cannot_connect_now_ok = cannot_connect_now.retryable
+        && string_equals(cannot_connect_now.sqlstate, "57p03")
+        && match cannot_connect_now.retry_hint {
+            CannotConnectNow() => true,
+            _ => false,
+        };
+
+    assert(serialization_ok && deadlock_ok && connection_ok && too_many_connections_ok && cannot_connect_now_ok);
+}
+
+#[test]
+fn test_pobs_002_sqlstate_retry_hints_reject_non_retryable_conditions() -> () {
+    let unique_violation = classify_sqlstate("23505");
+    let syntax_error = classify_sqlstate("42601");
+    let query_cancelled = classify_sqlstate("57014");
+
+    let unique_ok = !unique_violation.retryable
+        && string_equals(unique_violation.sqlstate_class_code, "23")
+        && match unique_violation.retry_hint {
+            NotRetryable() => true,
+            _ => false,
+        };
+
+    let syntax_ok = !syntax_error.retryable
+        && string_equals(syntax_error.sqlstate_class_code, "42")
+        && match syntax_error.retry_hint {
+            NotRetryable() => true,
+            _ => false,
+        };
+
+    let cancelled_ok = !query_cancelled.retryable
+        && string_equals(query_cancelled.sqlstate_class_code, "57")
+        && match query_cancelled.retry_hint {
+            NotRetryable() => true,
+            _ => false,
+        };
+
+    assert(unique_ok && syntax_ok && cancelled_ok);
+}
+
+#[test]
+fn test_pobs_002_server_error_helpers_classify_special_cases() -> () {
+    let serialization = server_error_with_code("40001");
+    let deadlock = server_error_with_code("40P01");
+    let connection = server_error_with_code("08006");
+    let unique_violation = server_error_with_code("23505");
+
+    assert(is_serialization_failure(serialization));
+    assert(is_deadlock_detected(deadlock));
+    assert(is_connection_exception(connection));
+    assert(is_server_error_retryable(deadlock));
+    assert(!is_server_error_retryable(unique_violation));
+}
+
+#[test]
+fn test_pobs_002_retryable_backcompat_and_opt_in_server_hints() -> () {
+    let transport_timeout = from_net(Timeout());
+    let transport_refused = from_net(Refused());
+    let server_deadlock = Server(server_error_with_code("40P01"));
+    let server_unique_violation = Server(server_error_with_code("23505"));
+
+    let legacy_ok = is_retryable(transport_timeout)
+        && !is_retryable(transport_refused)
+        && !is_retryable(server_deadlock)
+        && !is_retryable(server_unique_violation);
+
+    let opt_in_ok = is_retryable_with_server_hints(server_deadlock)
+        && !is_retryable_with_server_hints(server_unique_violation)
+        && match retry_hint(transport_timeout) {
+            TransportTimeout() => true,
+            _ => false,
+        }
+        && match retry_hint(server_deadlock) {
+            DeadlockDetected() => true,
+            _ => false,
+        };
+
+    assert(legacy_ok && opt_in_ok);
+}

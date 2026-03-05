@@ -1,4 +1,4 @@
-# Error Diagnostics (`POBS-001`)
+# Error Diagnostics (`POBS-001`, `POBS-002`)
 
 `PgServerError` now captures PostgreSQL `ErrorResponse` diagnostics beyond the baseline `severity/code/message/detail/hint` set.
 
@@ -65,3 +65,77 @@ Unknown tags are ignored, preserving prior behavior.
 ## Example
 
 See [`examples/error_diagnostics.aic`](../examples/error_diagnostics.aic) for a runnable payload parser/formatter.
+
+## Retry/Error Classification (`POBS-002`)
+
+Server errors can now be classified by SQLSTATE class and retryability hints.
+
+### Compatibility
+
+- `is_retryable(err: PgError)` is unchanged and remains transport-timeout-only:
+  - `Net(Timeout)`
+  - `Tls(Timeout)`
+  - `Stream(Net(Timeout) | Tls(Timeout))`
+- To include SQLSTATE-based server retry policy, use `is_retryable_with_server_hints(err)`.
+
+### New API Surface
+
+- `sqlstate_class_code(sqlstate)` -> first two SQLSTATE characters (`""` when unavailable)
+- `sqlstate_class(sqlstate)` -> `PgSqlStateClass`
+- `sqlstate_retry_hint(sqlstate)` -> `PgRetryHint`
+- `sqlstate_is_retryable(sqlstate)` -> `Bool`
+- `classify_sqlstate(sqlstate)` -> `PgServerErrorClassification`
+- `classify_server_error(err)` -> `PgServerErrorClassification`
+- `is_server_error_retryable(err)` -> `Bool`
+- `is_connection_exception(err)` -> `Bool`
+- `is_serialization_failure(err)` -> `Bool`
+- `is_deadlock_detected(err)` -> `Bool`
+- `retry_hint(err: PgError)` -> `PgRetryHint`
+- `is_retryable_with_server_hints(err: PgError)` -> `Bool`
+
+`PgServerErrorClassification` contains:
+
+- `sqlstate` (normalized lowercase)
+- `sqlstate_class_code`
+- `sqlstate_class`
+- `retry_hint`
+- `retryable`
+
+### SQLSTATE Class Mapping
+
+`sqlstate_class` recognizes PostgreSQL class families and returns a typed enum (`PgSqlStateClass`), including:
+
+- `08` -> `ConnectionException`
+- `23` -> `IntegrityConstraintViolation`
+- `40` -> `TransactionRollback`
+- `42` -> `SyntaxErrorOrAccessRuleViolation`
+- `53` -> `InsufficientResources`
+- `55` -> `ObjectNotInPrerequisiteState`
+- `57` -> `OperatorIntervention`
+- `XX` -> `InternalError`
+
+Unknown or malformed class codes map to `Unknown`.
+
+### Retry Hint Policy
+
+`sqlstate_retry_hint` uses exact-code overrides first, then class defaults:
+
+- Exact-code retryable hints:
+  - `40001` -> `SerializationFailure`
+  - `40P01` -> `DeadlockDetected`
+  - `40003` -> `StatementCompletionUnknown`
+  - `55P03` -> `LockNotAvailable`
+  - `53300` -> `TooManyConnections`
+  - `57P01` -> `AdminShutdown`
+  - `57P02` -> `CrashShutdown`
+  - `57P03` -> `CannotConnectNow`
+- Class-level retryable hints:
+  - class `08` -> `ConnectionException`
+  - class `40` -> `TransactionRollback`
+- Everything else -> `NotRetryable`
+
+Example outcomes:
+
+- `23505` (`unique_violation`) => non-retryable
+- `42601` (`syntax_error`) => non-retryable
+- `57014` (`query_canceled`) => non-retryable by default policy

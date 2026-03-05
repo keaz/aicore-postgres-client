@@ -41,6 +41,75 @@ pub enum PgError {
     Closed,
 }
 
+pub enum PgSqlStateClass {
+    Unknown,
+    SuccessfulCompletion,
+    Warning,
+    NoData,
+    SqlStatementNotYetComplete,
+    ConnectionException,
+    TriggeredActionException,
+    FeatureNotSupported,
+    InvalidTransactionInitiation,
+    LocatorException,
+    InvalidGrantor,
+    InvalidRoleSpecification,
+    CaseNotFound,
+    CardinalityViolation,
+    DataException,
+    IntegrityConstraintViolation,
+    InvalidCursorState,
+    InvalidTransactionState,
+    InvalidSqlStatementName,
+    TriggeredDataChangeViolation,
+    InvalidAuthorizationSpecification,
+    DependentPrivilegeDescriptorsStillExist,
+    InvalidTransactionTermination,
+    SqlRoutineException,
+    InvalidCursorName,
+    ExternalRoutineException,
+    ExternalRoutineInvocationException,
+    SavepointException,
+    InvalidCatalogName,
+    InvalidSchemaName,
+    TransactionRollback,
+    SyntaxErrorOrAccessRuleViolation,
+    WithCheckOptionViolation,
+    InsufficientResources,
+    ProgramLimitExceeded,
+    ObjectNotInPrerequisiteState,
+    OperatorIntervention,
+    SystemError,
+    SnapshotFailure,
+    ConfigFileError,
+    FdwError,
+    PlpgsqlError,
+    InternalError,
+}
+
+pub enum PgRetryHint {
+    NotRetryable,
+    TransportTimeout,
+    ConnectionException,
+    TransactionRollback,
+    SerializationFailure,
+    DeadlockDetected,
+    StatementCompletionUnknown,
+    LockNotAvailable,
+    TooManyConnections,
+    AdminShutdown,
+    CrashShutdown,
+    CannotConnectNow,
+}
+
+pub struct PgServerErrorClassification {
+    pub sqlstate: String,
+    pub sqlstate_class_code: String,
+    pub sqlstate_class: PgSqlStateClass,
+    pub retry_hint: PgRetryHint,
+    pub retryable: Bool,
+}
+
 pub fn protocol_error(message: String) -> PgError {
     Protocol(message)
 }
@@ -88,12 +157,96 @@ pub fn message(err: PgError) -> String {
     }
 }
 
+pub fn sqlstate_class_code(sqlstate: String) -> String {
+    let trimmed = string.trim(sqlstate);
+    if string.len(trimmed) < 2 {
+        ""
+    } else {
+        string.substring(trimmed, 0, 2)
+    }
+}
+
+pub fn sqlstate_class(sqlstate: String) -> PgSqlStateClass {
+    let normalized = normalize_sqlstate(sqlstate);
+    let class_code = sqlstate_class_code_from_normalized(normalized);
+    sqlstate_class_from_code(class_code)
+}
+
+pub fn sqlstate_retry_hint(sqlstate: String) -> PgRetryHint {
+    let normalized = normalize_sqlstate(sqlstate);
+    sqlstate_retry_hint_from_normalized(normalized)
+}
+
+pub fn sqlstate_is_retryable(sqlstate: String) -> Bool {
+    match sqlstate_retry_hint(sqlstate) {
+        NotRetryable() => false,
+        _ => true,
+    }
+}
+
+pub fn classify_sqlstate(sqlstate: String) -> PgServerErrorClassification {
+    let normalized = normalize_sqlstate(sqlstate);
+    let class_code = sqlstate_class_code_from_normalized(normalized);
+    let class = sqlstate_class_from_code(class_code);
+    let hint = sqlstate_retry_hint_from_normalized(normalized);
+    PgServerErrorClassification {
+        sqlstate: normalized,
+        sqlstate_class_code: class_code,
+        sqlstate_class: class,
+        retry_hint: hint,
+        retryable: match hint {
+            NotRetryable() => false,
+            _ => true,
+        },
+    }
+}
+
+pub fn classify_server_error(err: PgServerError) -> PgServerErrorClassification {
+    classify_sqlstate(err.code)
+}
+
+pub fn is_server_error_retryable(err: PgServerError) -> Bool {
+    sqlstate_is_retryable(err.code)
+}
+
+pub fn is_connection_exception(err: PgServerError) -> Bool {
+    match sqlstate_class(err.code) {
+        ConnectionException() => true,
+        _ => false,
+    }
+}
+
+pub fn is_serialization_failure(err: PgServerError) -> Bool {
+    string_equals(normalize_sqlstate(err.code), "40001")
+}
+
+pub fn is_deadlock_detected(err: PgServerError) -> Bool {
+    string_equals(normalize_sqlstate(err.code), "40p01")
+}
+
+pub fn retry_hint(err: PgError) -> PgRetryHint {
+    match err {
+        Net(net_err) => if is_net_timeout(net_err) { TransportTimeout() } else { NotRetryable() },
+        Tls(tls_err) => if is_tls_timeout(tls_err) { TransportTimeout() } else { NotRetryable() },
+        Stream(stream_err) => if is_stream_timeout(stream_err) { TransportTimeout() } else { NotRetryable() },
+        Server(server_err) => sqlstate_retry_hint(server_err.code),
+        _ => NotRetryable(),
+    }
+}
+
 pub fn is_retryable(err: PgError) -> Bool {
     match err {
         Net(net_err) => is_net_timeout(net_err),
         Tls(tls_err) => is_tls_timeout(tls_err),
         Stream(stream_err) => is_stream_timeout(stream_err),
         _ => false,
+    }
+}
+
+pub fn is_retryable_with_server_hints(err: PgError) -> Bool {
+    match retry_hint(err) {
+        NotRetryable() => false,
+        _ => true,
     }
 }
 
@@ -116,6 +269,138 @@ fn is_tls_timeout(err: TlsError) -> Bool {
         Timeout => true,
         _ => false,
     }
+}
+
+fn normalize_sqlstate(sqlstate: String) -> String {
+    string.to_lower(string.trim(sqlstate))
+}
+
+fn sqlstate_class_code_from_normalized(sqlstate: String) -> String {
+    if string.len(sqlstate) < 2 {
+        ""
+    } else {
+        string.substring(sqlstate, 0, 2)
+    }
+}
+
+fn sqlstate_class_from_code(class_code: String) -> PgSqlStateClass {
+    if string_equals(class_code, "00") {
+        SuccessfulCompletion()
+    } else if string_equals(class_code, "01") {
+        Warning()
+    } else if string_equals(class_code, "02") {
+        NoData()
+    } else if string_equals(class_code, "03") {
+        SqlStatementNotYetComplete()
+    } else if string_equals(class_code, "08") {
+        ConnectionException()
+    } else if string_equals(class_code, "09") {
+        TriggeredActionException()
+    } else if string_equals(class_code, "0a") {
+        FeatureNotSupported()
+    } else if string_equals(class_code, "0b") {
+        InvalidTransactionInitiation()
+    } else if string_equals(class_code, "0f") {
+        LocatorException()
+    } else if string_equals(class_code, "0l") {
+        InvalidGrantor()
+    } else if string_equals(class_code, "0p") {
+        InvalidRoleSpecification()
+    } else if string_equals(class_code, "20") {
+        CaseNotFound()
+    } else if string_equals(class_code, "21") {
+        CardinalityViolation()
+    } else if string_equals(class_code, "22") {
+        DataException()
+    } else if string_equals(class_code, "23") {
+        IntegrityConstraintViolation()
+    } else if string_equals(class_code, "24") {
+        InvalidCursorState()
+    } else if string_equals(class_code, "25") {
+        InvalidTransactionState()
+    } else if string_equals(class_code, "26") {
+        InvalidSqlStatementName()
+    } else if string_equals(class_code, "27") {
+        TriggeredDataChangeViolation()
+    } else if string_equals(class_code, "28") {
+        InvalidAuthorizationSpecification()
+    } else if string_equals(class_code, "2b") {
+        DependentPrivilegeDescriptorsStillExist()
+    } else if string_equals(class_code, "2d") {
+        InvalidTransactionTermination()
+    } else if string_equals(class_code, "2f") {
+        SqlRoutineException()
+    } else if string_equals(class_code, "34") {
+        InvalidCursorName()
+    } else if string_equals(class_code, "38") {
+        ExternalRoutineException()
+    } else if string_equals(class_code, "39") {
+        ExternalRoutineInvocationException()
+    } else if string_equals(class_code, "3b") {
+        SavepointException()
+    } else if string_equals(class_code, "3d") {
+        InvalidCatalogName()
+    } else if string_equals(class_code, "3f") {
+        InvalidSchemaName()
+    } else if string_equals(class_code, "40") {
+        TransactionRollback()
+    } else if string_equals(class_code, "42") {
+        SyntaxErrorOrAccessRuleViolation()
+    } else if string_equals(class_code, "44") {
+        WithCheckOptionViolation()
+    } else if string_equals(class_code, "53") {
+        InsufficientResources()
+    } else if string_equals(class_code, "54") {
+        ProgramLimitExceeded()
+    } else if string_equals(class_code, "55") {
+        ObjectNotInPrerequisiteState()
+    } else if string_equals(class_code, "57") {
+        OperatorIntervention()
+    } else if string_equals(class_code, "58") {
+        SystemError()
+    } else if string_equals(class_code, "72") {
+        SnapshotFailure()
+    } else if string_equals(class_code, "f0") {
+        ConfigFileError()
+    } else if string_equals(class_code, "hv") {
+        FdwError()
+    } else if string_equals(class_code, "p0") {
+        PlpgsqlError()
+    } else if string_equals(class_code, "xx") {
+        InternalError()
+    } else {
+        Unknown()
+    }
+}
+
+fn sqlstate_retry_hint_from_normalized(sqlstate: String) -> PgRetryHint {
+    if string_equals(sqlstate, "40001") {
+        SerializationFailure()
+    } else if string_equals(sqlstate, "40p01") {
+        DeadlockDetected()
+    } else if string_equals(sqlstate, "40003") {
+        StatementCompletionUnknown()
+    } else if string_equals(sqlstate, "55p03") {
+        LockNotAvailable()
+    } else if string_equals(sqlstate, "53300") {
+        TooManyConnections()
+    } else if string_equals(sqlstate, "57p01") {
+        AdminShutdown()
+    } else if string_equals(sqlstate, "57p02") {
+        CrashShutdown()
+    } else if string_equals(sqlstate, "57p03") {
+        CannotConnectNow()
+    } else {
+        match sqlstate_class_from_code(sqlstate_class_code_from_normalized(sqlstate)) {
+            ConnectionException() => ConnectionException(),
+            TransactionRollback() => TransactionRollback(),
+            _ => NotRetryable(),
+        }
+    }
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
 }
 
 pub fn empty_server_error() -> PgServerError {

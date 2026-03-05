@@ -29,6 +29,21 @@ Binary currently falls back to text-value preservation for:
 - Arrays: `_text`, `_int4`, `_uuid`, `_timestamp`, `_jsonb`
 - Geometric: `point`, `line`, `lseg`, `box`, `path`, `polygon`, `circle`
 
+## Decode Origin + Strict Policy APIs
+
+Typed results now expose explicit decode origin classification:
+- `NativeBuiltin`: decoded by builtin typed codecs (including builtin text families)
+- `ExtensionCodec`: decoded via registered extension codec dispatch
+- `FallbackTextUnsupported`: preserved as text fallback due unsupported or undecodable payload
+
+Policy helper APIs:
+- `typed_result_decode_origin_at` / `typed_row_decode_origin_at`
+- `typed_result_is_fallback_value_at` / `typed_row_is_fallback_value_at`
+- `typed_result_has_fallback_values` / `typed_row_has_fallback_values`
+- `typed_result_is_strict_safe` / `typed_row_is_strict_safe`
+
+Backwards compatibility is preserved: existing typed decode behavior and all typed getters remain unchanged.
+
 ## Regression Gate
 
 Coverage is gated by:
@@ -39,5 +54,8 @@ Coverage is gated by:
 - `tests/unit/ptype_017_tests.aic::test_ptype_017_new_oids_are_scalar_and_builtin`
 - `tests/unit/ptype_017_tests.aic::test_ptype_017_text_decode_dispatch_for_new_scalar_families`
 - `tests/unit/ptype_017_tests.aic::test_ptype_017_binary_support_flags_are_explicit`
+- `tests/unit/core_tests.aic::test_ptype_022_decode_origin_classifies_builtin_extension_and_fallback`
+- `tests/unit/core_tests.aic::test_ptype_022_strict_policy_detects_and_blocks_fallback_values`
+- `tests/unit/core_tests.aic::test_ptype_022_strict_policy_success_and_failure_paths`
 
 Any change to supported OIDs or format behavior must update both this file and those tests.

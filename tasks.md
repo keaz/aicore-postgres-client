@@ -131,10 +131,11 @@ Task: Extend typed param model to carry type identity (`oid`/type name) for user
 Depends on: `PTYPE-017`.
 Done when: enum/domain/composite writes succeed with typed params plus automatic or cached type-hint resolution.
 
-[ ] `PTYPE-022` Add explicit unsupported-type classification and graceful decode policy.
+[x] `PTYPE-022` Add explicit unsupported-type classification and graceful decode policy.
 Task: Distinguish between "supported natively", "supported via extension registry", and "unsupported/fallback text" in typed result metadata, with clear programmatic APIs.
 Depends on: `PTYPE-017`.
 Done when: callers can reliably detect fallback decoding and enforce strict-mode if desired.
+Status update: Completed. Added typed decode-origin model (`NativeBuiltin`, `ExtensionCodec`, `FallbackTextUnsupported`) and strict-policy helpers for row/result inspection (`typed_*_decode_origin_at`, `typed_*_is_fallback_value_at`, `typed_*_has_fallback_values`, `typed_*_is_strict_safe`) without breaking existing typed decode/getter behavior. Added unit coverage in `tests/unit/core_tests.aic::test_ptype_022_*` and documented policy APIs in `docs/type-support-matrix.md`.
 
 [x] `PTYPE-002` Add OID/type metadata registry. Status update: Completed. Added centralized OID + format registry helpers, default param OID mapping utilities, and OID/format-driven decode dispatch wiring to remove scattered magic OIDs from decode paths.
 Task: Add OID constants and mapping utilities for inbound/outbound codec dispatch.
@@ -211,7 +212,7 @@ Done when: benchmark shows latency improvement for high RTT scenarios.
 Task: Use backend PID/secret to issue protocol cancel on separate connection.
 Depends on: `PCORE-001`.
 Done when: long-running query can be canceled and returns deterministic cancellation error.
-Status update: In progress. Baseline protocol support is implemented: `encode_cancel_request_message` + `cancel_request(client)` now open a separate connection and send PostgreSQL CancelRequest with deterministic validation/errors and unit/live send-path tests (`tests/unit/pctrl_001_tests.aic`, `tests/integration/pctrl_001_live_tests.aic`). Remaining work is strict long-running-query cancellation verification semantics.
+Status update: In progress. Baseline protocol support is implemented: `encode_cancel_request_message` + `cancel_request(client)` now open a separate connection and send PostgreSQL CancelRequest with deterministic validation/errors and unit/live send-path tests (`tests/unit/pctrl_001_tests.aic`, `tests/integration/pctrl_001_live_tests.aic`). Added live edge-path coverage for closed-client and missing-backend-key validation and hardened long-running COPY verification loop semantics. Remaining work is strict SQLSTATE-`57014` deterministic confirmation for long-running cancellation.
 
 [x] `PCTRL-002` Add transaction helper APIs.
 Task: Add savepoint, rollback-to-savepoint, release-savepoint, and transactional closure helpers.
@@ -265,10 +266,11 @@ Depends on: None.
 Done when: error objects carry full diagnostics and are covered by parser tests.
 Status update: Completed. `PgServerError` now includes full diagnostics (`S/V/C/M/D/H/P/p/q/W/s/t/c/d/n/F/L/R`) with parser dispatch, docs, and examples in place (`docs/error-diagnostics.md`, `tests/unit/pobs_001_tests.aic`, `examples/error_diagnostics.aic`). Verified in full unit pass (`70/70`) on 2026-03-04.
 
-[ ] `POBS-002` Improve retry/error classification.
+[x] `POBS-002` Improve retry/error classification.
 Task: Add SQLSTATE class mapping (serialization failures, deadlocks, connection exceptions) and retry hints.
 Depends on: `POBS-001`.
 Done when: retry policies can use typed classification rather than string matching.
+Status update: Completed. Added SQLSTATE class and retry-hint classification APIs (`PgSqlStateClass`, `PgRetryHint`, `PgServerErrorClassification`) with helpers (`classify_sqlstate`, `classify_server_error`, `sqlstate_retry_hint`, `is_server_error_retryable`, `retry_hint`, `is_retryable_with_server_hints`) while preserving existing `is_retryable` transport-timeout behavior for backward compatibility. Added dedicated unit coverage in `tests/unit/pobs_002_tests.aic` and updated `docs/error-diagnostics.md`.
 
 [ ] `POBS-003` Add instrumentation hooks.
 Task: Add pluggable callbacks for query start/end, latency, bytes sent/received, retries, and server notices.

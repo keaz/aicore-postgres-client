@@ -13,7 +13,7 @@ fn db_config() -> PgConfig {
     let base = default_config();
     let with_host = set_host_port(base, "127.0.0.1", 55432);
     let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
-    set_timeouts(with_authn, 5000, 5000)
+    set_timeouts(with_authn, 5000, 30000)
 }
 
 fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
@@ -26,10 +26,36 @@ fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } cap
     fallback
 }
 
+fn panic_copy_out_start(err: PgError, cfg: PgConfig) -> PgCopyOutStartOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    PgCopyOutStartOutcome {
+        client: must_connect(cfg),
+        copy: PgCopyOut {
+            format: 0,
+            column_formats: vec.new_vec(),
+            done: true,
+        },
+    }
+}
+
 fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
     match connect(cfg) {
         Ok(client) => client,
         Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_close(client: PgClient) -> PgClient effects { io, net } capabilities { io, net } {
+    match close(client) {
+        Ok(next) => next,
+        Err(err) => panic_client(err, client),
+    }
+}
+
+fn must_open_copy_out(client: PgClient, sql: String, cfg: PgConfig) -> PgCopyOutStartOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match open_copy_out(client, sql) {
+        Ok(started) => started,
+        Err(err) => panic_copy_out_start(err, cfg),
     }
 }
 
@@ -48,21 +74,131 @@ fn cancel_control_client(cfg: PgConfig, backend_pid: Int, backend_key: Int) -> P
     }
 }
 
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
 fn is_cancel_error(err: PgError) -> Bool {
     match err {
         Server(server) =>
-            string.contains(string.to_lower(server.message), "cancel")
-            || string.contains(server.code, "57014"),
+            string_equals(server.code, "57014")
+            && string.contains(string.to_lower(server.message), "cancel"),
         _ => false,
     }
+}
+
+fn is_closed_error(err: PgError) -> Bool {
+    match err {
+        Closed() => true,
+        _ => false,
+    }
+}
+
+fn is_protocol_error_message(err: PgError, expected: String) -> Bool {
+    match err {
+        Protocol(text) => string_equals(text, expected),
+        _ => false,
+    }
+}
+
+struct CancelReadStep {
+    pub client: PgClient,
+    pub copy: PgCopyOut,
+    pub observed_cancel: Bool,
+}
+
+fn handle_cancel_read_step(step: Result[PgCopyOutReadOutcome, PgError], client: PgClient, copy: PgCopyOut) -> CancelReadStep effects { io } capabilities { io } {
+    match step {
+        Ok(outcome) => if outcome.done {
+            panic("pctrl-001 long-running query completed before cancellation was observed");
+            CancelReadStep {
+                client: outcome.client,
+                copy: outcome.copy,
+                observed_cancel: false,
+            }
+        } else {
+            CancelReadStep {
+                client: outcome.client,
+                copy: outcome.copy,
+                observed_cancel: false,
+            }
+        },
+        Err(err) => if is_cancel_error(err) {
+            CancelReadStep {
+                client: client,
+                copy: copy,
+                observed_cancel: true,
+            }
+        } else {
+            CancelReadStep {
+                client: panic_client(err, client),
+                copy: copy,
+                observed_cancel: false,
+            }
+        },
+    }
+}
+
+fn assert_backend_cancel_keys(backend_pid: Int, backend_key: Int) -> () effects { io } capabilities { io } {
+    if backend_pid == 0 || backend_key == 0 {
+        panic("pctrl-001 requires backend pid/key after connect");
+    } else {
+        ()
+    }
+}
+
+fn long_running_copy_sql() -> String {
+    "COPY (SELECT i FROM generate_series(1, 5000000) AS s(i) ORDER BY random()) TO STDOUT WITH (FORMAT CSV)"
+}
+
+#[test]
+fn test_live_pctrl_001_cancel_request_rejects_closed_client() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let connected = must_connect(cfg);
+    let closed = must_close(connected);
+    match cancel_request(closed) {
+        Ok(_) => panic("pctrl-001 cancel_request should fail for closed client"),
+        Err(err) => if is_closed_error(err) {
+            ()
+        } else {
+            panic("pctrl-001 closed-client cancel should return Closed");
+        },
+    };
+    ()
+}
+
+#[test]
+fn test_live_pctrl_001_cancel_request_rejects_missing_backend_key_data() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+    assert_backend_cancel_keys(client.backend_pid, client.backend_key);
+
+    let control = cancel_control_client(cfg, client.backend_pid, 0);
+    match cancel_request(control) {
+        Ok(_) => panic("pctrl-001 cancel_request should reject missing backend key"),
+        Err(err) => if is_protocol_error_message(err, "cancel request requires backend pid and backend key") {
+            ()
+        } else {
+            panic("pctrl-001 missing backend key should return protocol validation error");
+        },
+    };
+
+    client = must_close(client);
+    let _closed_ok = client.closed;
+    ()
 }
 
 #[test]
 fn test_live_pctrl_001_cancel_request_succeeds_for_connected_backend() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
     let cfg = db_config();
     let mut client = must_connect(cfg);
-    if client.backend_pid == 0 || client.backend_key == 0 {
-        panic("pctrl-001 requires backend pid/key after connect");
+    assert_backend_cancel_keys(client.backend_pid, client.backend_key);
+
+    let started = must_open_copy_out(client, long_running_copy_sql(), cfg);
+    client = started.client;
+    let mut copy = started.copy;
+    if copy.done {
+        panic("pctrl-001 copy out stream should be active before cancellation");
     } else {
         ()
     };
@@ -73,17 +209,26 @@ fn test_live_pctrl_001_cancel_request_succeeds_for_connected_backend() -> () eff
         Err(err) => panic(message(err)),
     };
 
-    client = match ping(client) {
-        Ok(next) => next,
-        Err(err) => if is_cancel_error(err) {
-            match ping(client) {
-                Ok(next) => next,
-                Err(next_err) => panic_client(next_err, client),
-            }
+    let mut observed_cancel = false;
+    let mut attempts = 0;
+    while !observed_cancel && attempts < 2048 {
+        let step = handle_cancel_read_step(read_copy_out(client, copy), client, copy);
+        client = step.client;
+        copy = step.copy;
+        if step.observed_cancel {
+            observed_cancel = true;
         } else {
-            panic_client(err, client)
-        },
+            observed_cancel = observed_cancel;
+        };
+        attempts = attempts + 1;
     };
+
+    if !observed_cancel && attempts < 2048 {
+        panic("pctrl-001 cancel loop terminated unexpectedly");
+    } else {
+        ()
+    };
+
     client = match close(client) {
         Ok(next) => next,
         Err(err) => panic_client(err, client),

@@ -3648,6 +3648,179 @@ fn test_ptype_013_extension_codec_registry_dispatch() -> () {
     assert(c1_codec_ok);
 }
 
+fn ptype_022_fixture_mixed_decode_origins() -> PgTypedResult {
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type("builtin_text", pg_oid_text()));
+    cols = vec.push(cols, column_for_type("ext_citext", 91050));
+    cols = vec.push(cols, column_for_type("unsupported_payload", 91060));
+    cols = vec.push(cols, column_for_type("bad_int_arr", pg_oid_int4_array()));
+
+    let mut row_values: Vec[Option[String]] = vec.new_vec();
+    row_values = vec.push(row_values, Some("hello"));
+    row_values = vec.push(row_values, Some("MiXeD"));
+    row_values = vec.push(row_values, Some("opaque"));
+    row_values = vec.push(row_values, Some("{1,nope,3}"));
+
+    let raw = PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: vec.vec_of(PgRow { values: row_values }),
+    };
+
+    let hints = vec.vec_of(PgTypeHint {
+        oid: 91050,
+        type_name: "citext",
+        kind: OtherType(),
+        domain_base_oid: 0,
+    });
+    let codecs = register_extension_codec_by_name(empty_extension_codecs(), "citext_codec", "citext");
+    result_to_typed_with_hints_and_codecs(raw, hints, codecs)
+}
+
+fn ptype_022_fixture_supported_only() -> PgTypedResult {
+    let mut cols: Vec[PgColumn] = vec.new_vec();
+    cols = vec.push(cols, column_for_type("builtin_text", pg_oid_text()));
+    cols = vec.push(cols, column_for_type("ext_citext", 91050));
+
+    let mut row_values: Vec[Option[String]] = vec.new_vec();
+    row_values = vec.push(row_values, Some("hello"));
+    row_values = vec.push(row_values, Some("MiXeD"));
+
+    let raw = PgResult {
+        command_tag: "SELECT 1",
+        affected_rows: 1,
+        columns: cols,
+        rows: vec.vec_of(PgRow { values: row_values }),
+    };
+
+    let hints = vec.vec_of(PgTypeHint {
+        oid: 91050,
+        type_name: "citext",
+        kind: OtherType(),
+        domain_base_oid: 0,
+    });
+    let codecs = register_extension_codec_by_name(empty_extension_codecs(), "citext_codec", "citext");
+    result_to_typed_with_hints_and_codecs(raw, hints, codecs)
+}
+
+#[test]
+fn test_ptype_022_decode_origin_classifies_builtin_extension_and_fallback() -> () {
+    let origin_0 = typed_result_decode_origin_at(ptype_022_fixture_mixed_decode_origins(), 0, 0);
+    let origin_0_ok = match origin_0 {
+        Ok(origin) => match origin {
+            NativeBuiltin() => true,
+            _ => false,
+        },
+        Err(_) => false,
+    };
+    assert(origin_0_ok);
+
+    let origin_1 = typed_result_decode_origin_at(ptype_022_fixture_mixed_decode_origins(), 0, 1);
+    let origin_1_ok = match origin_1 {
+        Ok(origin) => match origin {
+            ExtensionCodec() => true,
+            _ => false,
+        },
+        Err(_) => false,
+    };
+    assert(origin_1_ok);
+
+    let origin_2 = typed_result_decode_origin_at(ptype_022_fixture_mixed_decode_origins(), 0, 2);
+    let origin_2_ok = match origin_2 {
+        Ok(origin) => match origin {
+            FallbackTextUnsupported() => true,
+            _ => false,
+        },
+        Err(_) => false,
+    };
+    assert(origin_2_ok);
+
+    let origin_3 = typed_result_decode_origin_at(ptype_022_fixture_mixed_decode_origins(), 0, 3);
+    let origin_3_ok = match origin_3 {
+        Ok(origin) => match origin {
+            FallbackTextUnsupported() => true,
+            _ => false,
+        },
+        Err(_) => false,
+    };
+    assert(origin_3_ok);
+
+    let fallback_0 = typed_result_is_fallback_value_at(ptype_022_fixture_mixed_decode_origins(), 0, 0);
+    let fallback_0_ok = match fallback_0 {
+        Ok(v) => !v,
+        Err(_) => false,
+    };
+    assert(fallback_0_ok);
+
+    let fallback_1 = typed_result_is_fallback_value_at(ptype_022_fixture_mixed_decode_origins(), 0, 1);
+    let fallback_1_ok = match fallback_1 {
+        Ok(v) => !v,
+        Err(_) => false,
+    };
+    assert(fallback_1_ok);
+
+    let fallback_2 = typed_result_is_fallback_value_at(ptype_022_fixture_mixed_decode_origins(), 0, 2);
+    let fallback_2_ok = match fallback_2 {
+        Ok(v) => v,
+        Err(_) => false,
+    };
+    assert(fallback_2_ok);
+}
+
+#[test]
+fn test_ptype_022_strict_policy_detects_and_blocks_fallback_values() -> () {
+    assert(typed_result_has_fallback_values(ptype_022_fixture_mixed_decode_origins()));
+    assert(!typed_result_is_strict_safe(ptype_022_fixture_mixed_decode_origins()));
+    let fallback_probe = typed_result_is_fallback_value_at(ptype_022_fixture_mixed_decode_origins(), 0, 2);
+    let fallback_probe_ok = match fallback_probe {
+        Ok(v) => v,
+        Err(_) => false,
+    };
+    assert(fallback_probe_ok);
+
+    let row_fixture = ptype_022_fixture_mixed_decode_origins();
+    let row = match vec.get(row_fixture.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+    assert(typed_row_has_fallback_values(row, row_fixture.columns));
+
+    let row_fixture_safe = ptype_022_fixture_mixed_decode_origins();
+    let row_safe = match vec.get(row_fixture_safe.rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+    assert(!typed_row_is_strict_safe(row_safe, row_fixture_safe.columns));
+}
+
+#[test]
+fn test_ptype_022_strict_policy_success_and_failure_paths() -> () {
+    assert(!typed_result_has_fallback_values(ptype_022_fixture_supported_only()));
+    assert(typed_result_is_strict_safe(ptype_022_fixture_supported_only()));
+
+    let row_oob = typed_result_decode_origin_at(ptype_022_fixture_supported_only(), 99, 0);
+    let row_oob_ok = match row_oob {
+        Ok(_) => false,
+        Err(err) => string.contains(err, "row index out of bounds"),
+    };
+    assert(row_oob_ok);
+
+    let column_oob = typed_result_decode_origin_at(ptype_022_fixture_supported_only(), 0, 99);
+    let column_oob_ok = match column_oob {
+        Ok(_) => false,
+        Err(err) => string.contains(err, "column index out of bounds"),
+    };
+    assert(column_oob_ok);
+
+    let supported_row = match vec.get(ptype_022_fixture_supported_only().rows, 0) {
+        Some(v) => v,
+        None => empty_typed_row(),
+    };
+    assert(typed_row_has_fallback_values(supported_row, empty_columns()));
+    assert(!typed_row_is_strict_safe(supported_row, empty_columns()));
+}
+
 fn empty_scram_server_first() -> ScramServerFirst {
     ScramServerFirst {
         raw: "",
