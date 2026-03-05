@@ -1,0 +1,163 @@
+module pg.tests.unit.pproto_006;
+
+import std.bytes;
+import std.string;
+import std.tls;
+import std.vec;
+import pg.client;
+import pg.codec;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn bytes_equal(left: Bytes, right: Bytes) -> Bool {
+    let left_raw = bytes.to_byte_values(left);
+    let right_raw = bytes.to_byte_values(right);
+    if left_raw.len != right_raw.len {
+        false
+    } else {
+        let mut same = true;
+        let mut i = 0;
+        while i < left_raw.len && same {
+            let l: UInt8 = match vec.get(left_raw, i) {
+                Some(v) => v,
+                None => 0u8,
+            };
+            let r: UInt8 = match vec.get(right_raw, i) {
+                Some(v) => v,
+                None => 0u8,
+            };
+            if l == r {
+                same = same;
+            } else {
+                same = false;
+            };
+            i = i + 1;
+        };
+        same
+    }
+}
+
+fn is_ok_frames(raw: Result[Vec[Bytes], PgError]) -> Bool {
+    match raw {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn expect_ok_frames(raw: Result[Vec[Bytes], PgError]) -> Vec[Bytes] {
+    match raw {
+        Ok(value) => value,
+        Err(_) => vec.new_vec(),
+    }
+}
+
+fn frame_at(frames: Vec[Bytes], index: Int) -> Bytes {
+    match vec.get(frames, index) {
+        Some(v) => v,
+        None => bytes.empty(),
+    }
+}
+
+fn expect_ok_bytes(raw: Result[Bytes, PgError]) -> Bytes {
+    match raw {
+        Ok(value) => value,
+        Err(_) => bytes.empty(),
+    }
+}
+
+fn is_closed_result[T](raw: Result[T, PgError]) -> Bool {
+    match raw {
+        Ok(_) => false,
+        Err(err) => match err {
+            Closed() => true,
+            _ => false,
+        },
+    }
+}
+
+fn stub_client(closed: Bool) -> PgClient {
+    let parameters: Vec[PgParameterStatus] = vec.new_vec();
+    PgClient {
+        stream: byte_stream_from_tcp(0),
+        config: default_config(),
+        backend_pid: 0,
+        backend_key: 0,
+        txn_status: 73,
+        parameters: parameters,
+        type_hints: empty_type_hints(),
+        extension_codecs: empty_extension_codecs(),
+        closed: closed,
+    }
+}
+
+fn sample_operations() -> Vec[PgPreparedPipelineOperation] {
+    let op_a = PgPreparedPipelineOperation {
+        statement_name: "pproto_006_stmt_a",
+        params: vec.vec_of(ParamInt(7)),
+    };
+    let op_b = PgPreparedPipelineOperation {
+        statement_name: "pproto_006_stmt_b",
+        params: vec.vec_of(ParamInt(11)),
+    };
+    vec.append(vec.vec_of(op_a), vec.vec_of(op_b))
+}
+
+#[test]
+fn test_pproto_006_encode_pipeline_frames_preserves_operation_order() -> () {
+    let frames = expect_ok_frames(encode_prepared_pipeline_frames_typed(sample_operations()));
+
+    let expected_bind_a = expect_ok_bytes(encode_bind_message_typed("", "pproto_006_stmt_a", vec.vec_of(ParamInt(7))));
+    let expected_bind_b = expect_ok_bytes(encode_bind_message_typed("", "pproto_006_stmt_b", vec.vec_of(ParamInt(11))));
+    let expected_desc = expect_ok_bytes(encode_describe_portal_message(""));
+    let expected_exec = expect_ok_bytes(encode_execute_message("", 0));
+    let expected_sync = expect_ok_bytes(encode_sync_message());
+
+    assert(is_ok_frames(encode_prepared_pipeline_frames_typed(sample_operations())));
+    assert(frames.len == 7);
+    assert(bytes_equal(frame_at(frames, 0), expected_bind_a));
+    assert(bytes_equal(frame_at(frames, 1), expected_desc));
+    assert(bytes_equal(frame_at(frames, 2), expected_exec));
+    assert(bytes_equal(frame_at(frames, 3), expected_bind_b));
+    assert(bytes_equal(frame_at(frames, 4), expected_desc));
+    assert(bytes_equal(frame_at(frames, 5), expected_exec));
+    assert(bytes_equal(frame_at(frames, 6), expected_sync));
+}
+
+#[test]
+fn test_pproto_006_encode_pipeline_frames_rejects_empty_operation_list() -> () {
+    let empty_ops: Vec[PgPreparedPipelineOperation] = vec.new_vec();
+    let raw = encode_prepared_pipeline_frames_typed(empty_ops);
+    let message_ok = match raw {
+        Ok(_) => false,
+        Err(err) => match err {
+            Config(message) => string_equals(message, "pipeline requires at least one operation"),
+            _ => false,
+        },
+    };
+    assert(message_ok);
+}
+
+#[test]
+fn test_pproto_006_execute_prepared_pipeline_closed_client_fails_deterministically() -> () effects { io, net, time } capabilities { io, net, time } {
+    let text_op = PgPreparedPipelineTextOperation {
+        statement_name: "pproto_006_stmt_closed",
+        params: vec.vec_of(Some("1")),
+    };
+    let raw = execute_prepared_pipeline(stub_client(true), vec.vec_of(text_op));
+    assert(is_closed_result(raw));
+}
+
+#[test]
+fn test_pproto_006_execute_prepared_pipeline_typed_closed_client_fails_deterministically() -> () effects { io, net, time } capabilities { io, net, time } {
+    let typed_op = PgPreparedPipelineOperation {
+        statement_name: "pproto_006_stmt_closed",
+        params: vec.vec_of(ParamInt(1)),
+    };
+    let raw = execute_prepared_pipeline_typed(stub_client(true), vec.vec_of(typed_op));
+    assert(is_closed_result(raw));
+}

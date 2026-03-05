@@ -1,0 +1,183 @@
+module pg.examples.cancel_request;
+
+import std.bytes;
+import std.io;
+import std.string;
+import std.tls;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_open_copy_out(client: PgClient, sql: String) -> PgCopyOutStartOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match open_copy_out(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_copy_out_start(err, client),
+    }
+}
+
+fn must_read_copy_out(client: PgClient, copy: PgCopyOut) -> PgCopyOutReadOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match read_copy_out(client, copy) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_copy_out_read(err, client, copy),
+    }
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn is_cancel_error(err: PgError) -> Bool {
+    match err {
+        Server(server) => string_equals(server.code, "57014"),
+        _ => false,
+    }
+}
+
+fn cancel_control_client(cfg: PgConfig, backend_pid: Int, backend_key: Int) -> PgClient {
+    PgClient {
+        stream: byte_stream_from_tcp(0),
+        config: cfg,
+        backend_pid: backend_pid,
+        backend_key: backend_key,
+        txn_status: 73,
+        parameters: vec.new_vec(),
+        type_hints: empty_type_hints(),
+        extension_codecs: empty_extension_codecs(),
+        closed: false,
+    }
+}
+
+fn long_running_copy_sql() -> String {
+    "COPY (SELECT repeat('x', 2048) FROM generate_series(1, 1000000) AS s(i) WHERE NOT (pg_sleep(0.0005) IS NULL)) TO STDOUT WITH (FORMAT CSV)"
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    PgClient {
+        stream: byte_stream_from_tcp(0),
+        config: cfg,
+        backend_pid: 0,
+        backend_key: 0,
+        txn_status: 73,
+        parameters: vec.new_vec(),
+        type_hints: empty_type_hints(),
+        extension_codecs: empty_extension_codecs(),
+        closed: true,
+    }
+}
+
+fn panic_copy_out_start(err: PgError, client: PgClient) -> PgCopyOutStartOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgCopyOutStartOutcome {
+        client: client,
+        copy: PgCopyOut {
+            format: 0,
+            column_formats: vec.new_vec(),
+            done: true,
+        },
+    }
+}
+
+fn panic_copy_out_read(err: PgError, client: PgClient, copy: PgCopyOut) -> PgCopyOutReadOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgCopyOutReadOutcome {
+        client: client,
+        copy: copy,
+        chunk: bytes.empty(),
+        done: true,
+        command_tag: "",
+        affected_rows: 0,
+    }
+}
+
+fn must_close(client: PgClient) -> PgClient effects { io, net } capabilities { io, net } {
+    match close(client) {
+        Ok(next) => next,
+        Err(err) => panic_close(err, client),
+    }
+}
+
+fn panic_close(err: PgError, client: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    client
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+
+    if client.backend_pid == 0 || client.backend_key == 0 {
+        panic("cancel example requires backend pid/key from startup");
+    } else {
+        ()
+    };
+
+    let started = must_open_copy_out(client, long_running_copy_sql());
+    client = started.client;
+    let copy = started.copy;
+
+    let warmup = must_read_copy_out(client, copy);
+    if warmup.done {
+        panic("cancel example query completed before warmup read");
+    } else {
+        ()
+    };
+
+    let mut next_client: PgClient = warmup.client;
+    let mut next_copy: PgCopyOut = warmup.copy;
+
+    let control = cancel_control_client(cfg, next_client.backend_pid, next_client.backend_key);
+    match cancel_request(control) {
+        Ok(_) => (),
+        Err(err) => panic(message(err)),
+    };
+
+    let mut observed_cancel = false;
+    let mut attempts = 0;
+    while !observed_cancel && attempts < 128 {
+        let step = read_copy_out(next_client, next_copy);
+        match step {
+            Ok(outcome) => if outcome.done {
+                panic("cancel example stream finished before SQLSTATE 57014");
+                next_client = outcome.client;
+                next_copy = outcome.copy;
+            } else {
+                next_client = outcome.client;
+                next_copy = outcome.copy;
+            },
+            Err(err) => if is_cancel_error(err) {
+                observed_cancel = true;
+            } else {
+                panic(message(err));
+            },
+        };
+        attempts = attempts + 1;
+    };
+
+    if observed_cancel {
+        println_str("cancel observed with SQLSTATE 57014");
+    } else {
+        panic("cancel example did not observe SQLSTATE 57014 within bounded reads");
+    };
+
+    client = next_client;
+    client = must_close(client);
+    let _closed_ok = client.closed;
+    0
+}

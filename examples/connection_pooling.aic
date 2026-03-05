@@ -1,0 +1,146 @@
+module pg.examples.connection_pooling;
+
+import std.io;
+import std.tls;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.pool;
+import pg.types;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_pool(err: PgError, cfg: PgConfig) -> PgPool effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    match empty_pool(cfg, default_pool_config()) {
+        Ok(v) => v,
+        Err(_) => PgPool {
+            db_config: cfg,
+            pool_config: default_pool_config(),
+            idle_clients: vec.new_vec(),
+            active_leases: vec.new_vec(),
+            next_lease_id: 1,
+            closed: true,
+            last_tick_ms: 0,
+        },
+    }
+}
+
+fn panic_acquire(err: PgError, pool: PgPool) -> PgPoolAcquireOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    PgPoolAcquireOutcome {
+        pool: pool,
+        lease: PgPooledClient {
+            lease_id: 0,
+            client: match connect(pool.db_config) {
+                Ok(v) => v,
+                Err(_) => PgClient {
+                    stream: byte_stream_from_tcp(0),
+                    config: pool.db_config,
+                    backend_pid: 0,
+                    backend_key: 0,
+                    txn_status: 73,
+                    parameters: vec.new_vec(),
+                    type_hints: empty_type_hints(),
+                    extension_codecs: empty_extension_codecs(),
+                    closed: true,
+                },
+            },
+            created_at_ms: 0,
+            acquired_at_ms: 0,
+        },
+    }
+}
+
+fn panic_query(err: PgError, client: PgClient) -> PgQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: client,
+        result: empty_result(),
+    }
+}
+
+fn panic_release(err: PgError, pool: PgPool) -> PgPoolReleaseOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgPoolReleaseOutcome {
+        pool: pool,
+        returned_to_idle: false,
+        dropped_unhealthy: false,
+        dropped_expired: false,
+    }
+}
+
+fn panic_close(err: PgError, pool: PgPool) -> PgPoolCloseOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgPoolCloseOutcome {
+        pool: pool,
+        closed_idle_clients: 0,
+        active_leases: 0,
+    }
+}
+
+fn first_cell_text(result: PgResult) -> String {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    match cell {
+        Some(v) => v,
+        None => "",
+    }
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let pool_cfg = PgPoolConfig {
+        min_size: 1,
+        max_size: 4,
+        idle_timeout_ms: 30000,
+        max_lifetime_ms: 300000,
+        health_check_sql: "SELECT 1",
+        leak_detection_threshold_ms: 60000,
+    };
+
+    let pool = match create_pool(cfg, pool_cfg) {
+        Ok(v) => v,
+        Err(err) => panic_pool(err, cfg),
+    };
+    let acquired = match acquire(pool) {
+        Ok(v) => v,
+        Err(err) => panic_acquire(err, pool),
+    };
+    let query = match simple_query(acquired.lease.client, "SELECT 'pool-ok'") {
+        Ok(v) => v,
+        Err(err) => panic_query(err, acquired.lease.client),
+    };
+    println_str(first_cell_text(query.result));
+
+    let released = match release(
+        acquired.pool,
+        PgPooledClient {
+            lease_id: acquired.lease.lease_id,
+            client: query.client,
+            created_at_ms: acquired.lease.created_at_ms,
+            acquired_at_ms: acquired.lease.acquired_at_ms,
+        }
+    ) {
+        Ok(v) => v,
+        Err(err) => panic_release(err, acquired.pool),
+    };
+    let closed = match close_pool(released.pool) {
+        Ok(v) => v,
+        Err(err) => panic_close(err, released.pool),
+    };
+    let _closed_idle = closed.closed_idle_clients;
+    0
+}

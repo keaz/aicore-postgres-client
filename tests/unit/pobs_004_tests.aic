@@ -1,0 +1,219 @@
+module pg.tests.unit.pobs_004;
+
+import std.string;
+import std.vec;
+import pg.client;
+import pg.errors;
+import pg.observability;
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn sample_notice(code: String, message: String) -> PgServerError {
+    PgServerError {
+        severity: "NOTICE",
+        severity_localized: "NOTICE",
+        code: code,
+        message: message,
+        detail: "",
+        hint: "",
+        position: "",
+        internal_position: "",
+        internal_query: "",
+        where_context: "",
+        schema: "",
+        table: "",
+        column: "",
+        datatype: "",
+        constraint: "",
+        file: "",
+        source_line: "",
+        routine: "",
+    }
+}
+
+fn empty_structured_event() -> PgStructuredLogEvent {
+    PgStructuredLogEvent {
+        schema_version: 0,
+        event_index: 0,
+        event_name: "",
+        event_family: "",
+        sql_operation: "",
+        sql_redacted: "",
+        sql_param_count: 0,
+        latency_ms: 0,
+        success: false,
+        bytes: 0,
+        cumulative_bytes_sent: 0,
+        cumulative_bytes_received: 0,
+        sqlstate: "",
+        notice_severity: "",
+        notice_message: "",
+        retry_hint: "",
+        retryable: false,
+    }
+}
+
+fn structured_event_at(events: Vec[PgStructuredLogEvent], index: Int) -> PgStructuredLogEvent {
+    match vec.get(events, index) {
+        Some(v) => v,
+        None => empty_structured_event(),
+    }
+}
+
+fn sample_json_escape_event() -> PgStructuredLogEvent {
+    PgStructuredLogEvent {
+        schema_version: 1,
+        event_index: 3,
+        event_name: "notice_observed",
+        event_family: "notice",
+        sql_operation: "select",
+        sql_redacted: "SELECT \"x\"",
+        sql_param_count: 2,
+        latency_ms: 0,
+        success: false,
+        bytes: 0,
+        cumulative_bytes_sent: 9,
+        cumulative_bytes_received: 17,
+        sqlstate: "01000",
+        notice_severity: "NOTICE",
+        notice_message: "line1\n\"quoted\"\\path",
+        retry_hint: "not_retryable",
+        retryable: false,
+    }
+}
+
+#[test]
+fn test_pobs_004_kind_and_retry_hint_mappings_are_stable() -> () {
+    assert(string_equals(hook_event_kind_name(QueryStart()), "query_start"));
+    assert(string_equals(hook_event_kind_name(QueryEnd()), "query_end"));
+    assert(string_equals(hook_event_kind_name(NoticeObserved()), "notice_observed"));
+    assert(string_equals(hook_event_kind_name(BytesSent()), "bytes_sent"));
+    assert(string_equals(hook_event_kind_name(BytesReceived()), "bytes_received"));
+    assert(string_equals(hook_event_kind_name(RetryHint()), "retry_hint"));
+
+    assert(string_equals(hook_event_family(QueryStart()), "query_lifecycle"));
+    assert(string_equals(hook_event_family(QueryEnd()), "query_lifecycle"));
+    assert(string_equals(hook_event_family(NoticeObserved()), "notice"));
+    assert(string_equals(hook_event_family(BytesSent()), "bytes"));
+    assert(string_equals(hook_event_family(BytesReceived()), "bytes"));
+    assert(string_equals(hook_event_family(RetryHint()), "retry_hint"));
+
+    assert(string_equals(retry_hint_name(NotRetryable()), "not_retryable"));
+    assert(string_equals(retry_hint_name(TransportTimeout()), "transport_timeout"));
+    assert(string_equals(retry_hint_name(ConnectionException()), "connection_exception"));
+    assert(string_equals(retry_hint_name(TransactionRollback()), "transaction_rollback"));
+    assert(string_equals(retry_hint_name(SerializationFailure()), "serialization_failure"));
+    assert(string_equals(retry_hint_name(DeadlockDetected()), "deadlock_detected"));
+    assert(string_equals(retry_hint_name(StatementCompletionUnknown()), "statement_completion_unknown"));
+    assert(string_equals(retry_hint_name(LockNotAvailable()), "lock_not_available"));
+    assert(string_equals(retry_hint_name(TooManyConnections()), "too_many_connections"));
+    assert(string_equals(retry_hint_name(AdminShutdown()), "admin_shutdown"));
+    assert(string_equals(retry_hint_name(CrashShutdown()), "crash_shutdown"));
+    assert(string_equals(retry_hint_name(CannotConnectNow()), "cannot_connect_now"));
+}
+
+#[test]
+fn test_pobs_004_sql_redaction_and_param_metadata_are_deterministic() -> () {
+    let sql = "SELECT * FROM users WHERE email = 'alice@example.com' AND age = 42 AND id = $1";
+    let sql_two_params = "SELECT * FROM users WHERE id = $1 AND org_id = $2";
+    let redacted = redact_sql_for_logs(sql);
+    assert(!string.contains(redacted, "alice@example.com"));
+    assert(!string.contains(redacted, "42"));
+    assert(string.contains(redacted, "$?"));
+    assert(count_sql_positional_params(sql) == 1);
+    assert(count_sql_positional_params(sql_two_params) == 2);
+    assert(string_equals(sql_operation_name(sql), "select"));
+    assert(string_equals(sql_operation_name("   "), "unknown"));
+}
+
+#[test]
+fn test_pobs_004_structured_batch_maps_lifecycle_notice_bytes_and_retry() -> () {
+    let sql = "SELECT name FROM users WHERE id = $1 AND email = 'demo@example.com'";
+    let mut hooks = register_all_query_hooks(empty_query_hooks());
+    hooks = invoke_query_start_hook(hooks, sql);
+    hooks = invoke_query_bytes_sent_hook(hooks, sql, 12);
+    hooks = invoke_query_bytes_received_hook(hooks, sql, 28);
+    hooks = invoke_query_notice_hook(hooks, sql, sample_notice("01000", "demo notice"));
+    hooks = invoke_query_retry_hint_hook(hooks, sql, DeadlockDetected());
+    hooks = invoke_query_end_hook(hooks, sql, 33, true);
+
+    let batch = structured_log_batch_from_hooks(hooks);
+    let e0 = structured_event_at(batch.events, 0);
+    let e1 = structured_event_at(batch.events, 1);
+    let e2 = structured_event_at(batch.events, 2);
+    let e3 = structured_event_at(batch.events, 3);
+    let e4 = structured_event_at(batch.events, 4);
+    let e5 = structured_event_at(batch.events, 5);
+
+    assert(batch.schema_version == 1);
+    assert(batch.total_bytes_sent == 12);
+    assert(batch.total_bytes_received == 28);
+    assert(batch.events.len == 6);
+
+    assert(string_equals(e0.event_name, "query_start"));
+    assert(string_equals(e0.event_family, "query_lifecycle"));
+    assert(string_equals(e0.sql_operation, "select"));
+    assert(e0.sql_param_count == 1);
+    assert(!string.contains(e0.sql_redacted, "demo@example.com"));
+
+    assert(string_equals(e1.event_name, "bytes_sent"));
+    assert(e1.bytes == 12 && e1.cumulative_bytes_sent == 12 && e1.cumulative_bytes_received == 0);
+
+    assert(string_equals(e2.event_name, "bytes_received"));
+    assert(e2.bytes == 28 && e2.cumulative_bytes_sent == 12 && e2.cumulative_bytes_received == 28);
+
+    assert(string_equals(e3.event_name, "notice_observed"));
+    assert(string_equals(e3.sqlstate, "01000"));
+    assert(string_equals(e3.notice_severity, "NOTICE"));
+    assert(string_equals(e3.notice_message, "demo notice"));
+
+    assert(string_equals(e4.event_name, "retry_hint"));
+    assert(string_equals(e4.retry_hint, "deadlock_detected"));
+    assert(e4.retryable);
+
+    assert(string_equals(e5.event_name, "query_end"));
+    assert(e5.success && e5.latency_ms == 33);
+}
+
+#[test]
+fn test_pobs_004_json_serialization_and_edge_normalization() -> () {
+    let normalized = hook_event_to_structured_log_event(
+        PgHookEvent {
+            kind: BytesSent(),
+            sql: "SELECT * FROM t WHERE n = $12",
+            latency_ms: -9,
+            success: false,
+            bytes: -7,
+            notice: empty_server_error(),
+            retry_hint: NotRetryable(),
+            retryable: false,
+        },
+        -5,
+        -2,
+        -3,
+    );
+    assert(normalized.event_index == 0);
+    assert(normalized.latency_ms == 0);
+    assert(normalized.bytes == 0);
+    assert(normalized.cumulative_bytes_sent == 0);
+    assert(normalized.cumulative_bytes_received == 0);
+
+    let json_event = sample_json_escape_event();
+    let json = structured_log_event_to_json(json_event);
+    assert(string.contains(json, "\"event_name\":\"notice_observed\""));
+    assert(string.contains(json, "\"sql_redacted\":\"SELECT \\\"x\\\"\""));
+    assert(string.contains(json, "\\n"));
+    assert(string.contains(json, "\\\\path"));
+
+    let batch = PgStructuredLogBatch {
+        schema_version: 1,
+        total_bytes_sent: 9,
+        total_bytes_received: 17,
+        events: vec.vec_of(sample_json_escape_event()),
+    };
+    let lines = structured_log_batch_to_json_lines(batch);
+    assert(lines.len == 1);
+    assert(string.contains(match vec.get(lines, 0) { Some(v) => v, None => "" }, "\"schema_version\":1"));
+}

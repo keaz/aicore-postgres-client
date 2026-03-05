@@ -6,6 +6,12 @@ This module now exposes three config parsing entry points:
 - `parse_uri_conninfo(text)`
 - `parse_conninfo(text)` (auto-detect)
 
+For multi-host failover there are dedicated helpers:
+
+- `parse_failover_conninfo(text)`
+- `parse_failover_conninfo_with_base(base, text)`
+- `normalize_failover_config(config)`
+
 For precedence composition, there are base-aware helpers:
 
 - `parse_kv_conninfo_with_base(base, text)`
@@ -42,7 +48,9 @@ Supported URI parts:
   - `io_timeout_ms`
   - `application_name`
   - `host`, `port`, `user`, `password`, `dbname`, `database`
-  - `prefer_tls`, `require_tls`, `tls_verify_server`
+  - `prefer_tls`, `require_tls`, `tls_verify_server`, `tls_verify_hostname`
+  - `sslrootcert`, `sslcert`, `sslkey`
+  - `tls_ca_cert_path`, `tls_client_cert_path`, `tls_client_key_path`
 
 Percent-decoding is applied to URI username, password, host, database path, and query key/value pairs.
 
@@ -72,7 +80,11 @@ When using `parse_uri_conninfo_with_base(base, text)`, step 1 is the supplied `b
 | `PGUSER` | `user` | non-empty (after trim) | |
 | `PGPASSWORD` | `password` | none | Empty is allowed |
 | `PGDATABASE` | `database` | non-empty (after trim) | |
-| `PGSSLMODE` | `prefer_tls`, `require_tls`, `tls_verify_server` | one of `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full` | `verify_ca` and `verify_full` are also accepted |
+| `PGSSLMODE` | `prefer_tls`, `require_tls`, `tls_verify_server`, `tls_verify_hostname` | one of `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full` | `verify_ca` and `verify_full` are also accepted |
+| `PGSSLROOTCERT` | `tls_ca_cert_path` | non-empty path | |
+| `PGSSLCERT` | `tls_client_cert_path` | non-empty path | |
+| `PGSSLKEY` | `tls_client_key_path` | non-empty path | |
+| `PGSSLVERIFYHOSTNAME` | `tls_verify_hostname` | boolean (`true/false/1/0/yes/no/on/off`) | |
 | `PGCONNECT_TIMEOUT` | `connect_timeout_ms` | positive integer (seconds) | Converted to milliseconds |
 | `PGCONNECT_TIMEOUT_MS` | `connect_timeout_ms` | positive integer (milliseconds) | Non-standard override; takes precedence over `PGCONNECT_TIMEOUT` |
 | `PGIO_TIMEOUT_MS` | `io_timeout_ms` | positive integer (milliseconds) | Non-standard override |
@@ -85,9 +97,13 @@ Env application order is deterministic:
 4. `PGPASSWORD`
 5. `PGDATABASE`
 6. `PGSSLMODE`
-7. `PGCONNECT_TIMEOUT`
-8. `PGCONNECT_TIMEOUT_MS`
-9. `PGIO_TIMEOUT_MS`
+7. `PGSSLROOTCERT`
+8. `PGSSLCERT`
+9. `PGSSLKEY`
+10. `PGSSLVERIFYHOSTNAME`
+11. `PGCONNECT_TIMEOUT`
+12. `PGCONNECT_TIMEOUT_MS`
+13. `PGIO_TIMEOUT_MS`
 
 This makes timeout precedence deterministic (`PGCONNECT_TIMEOUT_MS` wins when both timeout vars are present).
 
@@ -117,15 +133,68 @@ let cfg_uri = match parse_uri_conninfo_with_base(cfg_env, "postgresql://user@hos
 let cfg_final = set_host_port(cfg_uri, "127.0.0.1", 55432); // code override
 ```
 
+## Multi-Host Failover (PCFG-004)
+
+Failover is modeled separately from `PgConfig` through `PgFailoverConfig`:
+
+- `base`: baseline `PgConfig` used for auth/tls/timeouts
+- `hosts`: ordered host list (`PgFailoverHost { host, port }`)
+- `max_retries_per_host`: retries before moving to next host
+- `retry_delay_ms`: configured delay budget (currently advisory)
+- `strategy`: `Sequential` or `Random`
+- `target_session_attributes`: `Any`, `ReadWrite`, `ReadOnly`
+
+### Conninfo Options
+
+`parse_failover_conninfo*` recognizes these additional options (URI query or KV):
+
+- `hosts` (comma-separated host list, supports IPv6 literals)
+- `failover_strategy` (`sequential` or `random`)
+- `failover_max_retries` (non-negative integer)
+- `failover_retry_delay_ms` (non-negative integer)
+- `target_session_attributes` (`any`, `read-write`, `read-only`)
+
+Example:
+
+```aic
+let failover = parse_failover_conninfo(
+    "postgresql://aic:aicpass@127.0.0.1:55432/aicdb?hosts=127.0.0.1:65530,127.0.0.1:55432&failover_strategy=sequential&failover_max_retries=1&target_session_attributes=read-write"
+);
+```
+
+### Connect API
+
+Use `connect_failover(failover_cfg)` to attempt hosts according to the strategy.
+
+- `Sequential`: tries hosts in list order.
+- `Random`: starts from a deterministic random offset and wraps.
+- `target_session_attributes` is verified after startup with `SHOW transaction_read_only`:
+  - `ReadWrite` requires `off`
+  - `ReadOnly` requires `on`
+  - `Any` skips this check
+
+If no host satisfies connectivity + attribute policy, `connect_failover` returns the last deterministic failure.
+
 ## `sslmode` Mapping
 
-Because `PgConfig` has `prefer_tls`, `require_tls`, and `tls_verify_server`, `sslmode` maps as:
+Because `PgConfig` has `prefer_tls`, `require_tls`, `tls_verify_server`, and `tls_verify_hostname`, `sslmode` maps as:
 
-- `disable` -> `prefer_tls=false`, `require_tls=false`, `tls_verify_server=false`
-- `allow` -> `prefer_tls=false`, `require_tls=false`, `tls_verify_server=false`
-- `prefer` -> `prefer_tls=true`, `require_tls=false`, `tls_verify_server=false`
-- `require` -> `prefer_tls=true`, `require_tls=true`, `tls_verify_server=false`
-- `verify-ca` / `verify-full` -> `prefer_tls=true`, `require_tls=true`, `tls_verify_server=true`
+- `disable` -> `prefer_tls=false`, `require_tls=false`, `tls_verify_server=false`, `tls_verify_hostname=false`
+- `allow` -> `prefer_tls=false`, `require_tls=false`, `tls_verify_server=false`, `tls_verify_hostname=false`
+- `prefer` -> `prefer_tls=true`, `require_tls=false`, `tls_verify_server=false`, `tls_verify_hostname=false`
+- `require` -> `prefer_tls=true`, `require_tls=true`, `tls_verify_server=false`, `tls_verify_hostname=false`
+- `verify-ca` -> `prefer_tls=true`, `require_tls=true`, `tls_verify_server=true`, `tls_verify_hostname=false`
+- `verify-full` -> `prefer_tls=true`, `require_tls=true`, `tls_verify_server=true`, `tls_verify_hostname=true`
+
+## TLS Path and Hostname Controls
+
+- CA bundle path: `sslrootcert` (URI/KV), `PGSSLROOTCERT` (env), or `tls_ca_cert_path`.
+- Client cert path: `sslcert` (URI/KV), `PGSSLCERT` (env), or `tls_client_cert_path`.
+- Client key path: `sslkey` (URI/KV), `PGSSLKEY` (env), or `tls_client_key_path`.
+- Hostname verification can be explicitly toggled with `tls_verify_hostname` (URI/KV) or `PGSSLVERIFYHOSTNAME` (env); `sslmode=verify-full` enables it and `sslmode=verify-ca` disables it.
+- Normalize-time guardrails:
+  - `tls_verify_hostname` requires `tls_verify_server=true`.
+  - `tls_client_cert_path` and `tls_client_key_path` must be provided together.
 
 ## Error Behavior
 
@@ -137,3 +206,40 @@ Env parsing is also strict for recognized vars and returns deterministic `Config
 
 - URI prefix (`postgres://`, `postgresql://`) -> `parse_uri_conninfo`
 - otherwise -> `parse_kv_conninfo`
+
+## Live TLS Matrix (PCFG-003)
+
+The repository now includes a deterministic Docker TLS harness for live integration coverage of `sslmode` semantics:
+
+- Compose stack: `docker/tls/postgres.tls.compose.yml`
+- Cert bootstrap: `scripts/tls/generate-local-certs.sh`
+- End-to-end runner: `scripts/tls/run-pcfg-003-live.sh`
+- Live tests: `tests/integration/pcfg_003_live_tests.aic`
+
+The TLS stack uses a real local CA + server certificate chain and enforces TLS with `hostnossl ... reject` plus `hostssl ... trust` for deterministic sslmode coverage (auth negotiation is not part of this matrix).
+
+### Mode Expectations Against the TLS-Enforced Harness
+
+| sslmode | Expected result |
+| --- | --- |
+| `disable` | connection rejected (`hostnossl` path, SQLSTATE `28000` / no-encryption reject) |
+| `prefer` | connect succeeds over TLS |
+| `require` | connect succeeds over TLS |
+| `verify-ca` | connect succeeds only when `sslrootcert` points at `docker/tls/certs/ca.crt` |
+| `verify-full` | connect succeeds with hostname match (`localhost`) and fails on hostname mismatch |
+
+### Run It
+
+```bash
+scripts/tls/run-pcfg-003-live.sh
+```
+
+Equivalent manual flow:
+
+```bash
+scripts/tls/generate-local-certs.sh
+docker compose -f docker/tls/postgres.tls.compose.yml down -v
+docker compose -f docker/tls/postgres.tls.compose.yml up -d --wait
+AIC_PG_TLS_LIVE=1 AIC_TEST_NO_REAL_IO=0 AIC_TEST_IO_CAPTURE=0 aic test tests/integration --filter pcfg_003
+docker compose -f docker/tls/postgres.tls.compose.yml down -v
+```

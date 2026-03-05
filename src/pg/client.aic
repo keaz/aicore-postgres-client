@@ -40,6 +40,46 @@ pub struct PgPrepareOutcome {
     pub statement: PgPreparedStatement,
 }
 
+pub struct PgPreparedStatementCacheEntry {
+    pub key: String,
+    pub statement_name: String,
+}
+
+pub struct PgPreparedStatementCache {
+    pub enabled: Bool,
+    pub max_entries: Int,
+    pub next_statement_id: Int,
+    pub entries: Vec[PgPreparedStatementCacheEntry],
+}
+
+pub struct PgPreparedStatementCacheLookupOutcome {
+    pub cache: PgPreparedStatementCache,
+    pub statement_name: String,
+    pub hit: Bool,
+}
+
+pub struct PgPreparedStatementCacheStoreOutcome {
+    pub cache: PgPreparedStatementCache,
+    pub evicted_statement_name: Option[String],
+}
+
+pub struct PgPrepareCachedOutcome {
+    pub client: PgClient,
+    pub cache: PgPreparedStatementCache,
+    pub statement_name: String,
+    pub cache_hit: Bool,
+}
+
+pub struct PgPreparedPipelineOperation {
+    pub statement_name: String,
+    pub params: Vec[PgParam],
+}
+
+pub struct PgPreparedPipelineTextOperation {
+    pub statement_name: String,
+    pub params: Vec[Option[String]],
+}
+
 pub struct PgCursor {
     pub name: String,
     pub fetch_size: Int,
@@ -106,6 +146,81 @@ pub struct PgCopyInWriteOutcome {
 pub struct PgCopyInFailOutcome {
     pub client: PgClient,
     pub error: PgServerError,
+}
+
+pub struct PgNotification {
+    pub backend_pid: Int,
+    pub channel: String,
+    pub payload: String,
+}
+
+pub struct PgNotificationPollOutcome {
+    pub client: PgClient,
+    pub notification: Option[PgNotification],
+}
+
+pub enum PgHookEventKind {
+    QueryStart,
+    QueryEnd,
+    NoticeObserved,
+    BytesSent,
+    BytesReceived,
+    RetryHint,
+}
+
+pub struct PgHookEvent {
+    pub kind: PgHookEventKind,
+    pub sql: String,
+    pub latency_ms: Int,
+    pub success: Bool,
+    pub bytes: Int,
+    pub notice: PgServerError,
+    pub retry_hint: PgRetryHint,
+    pub retryable: Bool,
+}
+
+pub struct PgQueryHooks {
+    pub query_start: Bool,
+    pub query_end: Bool,
+    pub notice: Bool,
+    pub bytes_sent: Bool,
+    pub bytes_received: Bool,
+    pub retry_hint: Bool,
+    pub events: Vec[PgHookEvent],
+    pub total_bytes_sent: Int,
+    pub total_bytes_received: Int,
+}
+
+pub struct PgObservedQueryOutcome {
+    pub hooks: PgQueryHooks,
+    pub outcome: Result[PgQueryOutcome, PgError],
+}
+
+struct PgObservedBatchQueryOutcome {
+    pub client: PgClient,
+    pub results: Vec[PgResult],
+    pub hooks: PgQueryHooks,
+}
+
+struct PgObservedQueryError {
+    pub error: PgError,
+    pub hooks: PgQueryHooks,
+}
+
+struct PgPrepareParamPlan {
+    pub parameter_type_oids: Vec[Int],
+    pub cast_type_names: Vec[String],
+}
+
+struct PgPlaceholderToken {
+    pub valid: Bool,
+    pub number: Int,
+    pub next_index: Int,
+}
+
+struct PgPreparedStatementCacheNameReservation {
+    pub cache: PgPreparedStatementCache,
+    pub statement_name: String,
 }
 
 struct PgCopyCompletion {
@@ -252,9 +367,56 @@ fn empty_int_values() -> Vec[Int] {
     values
 }
 
+fn empty_byte_frames() -> Vec[Bytes] {
+    let values: Vec[Bytes] = vec.new_vec();
+    values
+}
+
+fn empty_prepared_statement_cache_entries() -> Vec[PgPreparedStatementCacheEntry] {
+    let values: Vec[PgPreparedStatementCacheEntry] = vec.new_vec();
+    values
+}
+
+pub fn prepared_statement_cache_disabled() -> PgPreparedStatementCache {
+    PgPreparedStatementCache {
+        enabled: false,
+        max_entries: 0,
+        next_statement_id: 1,
+        entries: empty_prepared_statement_cache_entries(),
+    }
+}
+
+pub fn prepared_statement_cache_with_size(max_entries: Int) -> PgPreparedStatementCache {
+    let normalized = if max_entries <= 0 {
+        0
+    } else {
+        max_entries
+    };
+    PgPreparedStatementCache {
+        enabled: normalized > 0,
+        max_entries: normalized,
+        next_statement_id: 1,
+        entries: empty_prepared_statement_cache_entries(),
+    }
+}
+
 fn empty_copy_column_formats() -> Vec[Int] {
     let values: Vec[Int] = vec.new_vec();
     values
+}
+
+fn fallback_prepared_pipeline_operation() -> PgPreparedPipelineOperation {
+    PgPreparedPipelineOperation {
+        statement_name: "",
+        params: vec.new_vec(),
+    }
+}
+
+fn fallback_prepared_pipeline_text_operation() -> PgPreparedPipelineTextOperation {
+    PgPreparedPipelineTextOperation {
+        statement_name: "",
+        params: vec.new_vec(),
+    }
 }
 
 fn empty_columns() -> Vec[PgColumn] {
@@ -299,6 +461,335 @@ fn empty_copy_in() -> PgCopyIn {
         format: 0,
         column_formats: empty_copy_column_formats(),
         finished: true,
+    }
+}
+
+fn empty_notification() -> PgNotification {
+    PgNotification {
+        backend_pid: 0,
+        channel: "",
+        payload: "",
+    }
+}
+
+fn empty_hook_events() -> Vec[PgHookEvent] {
+    let values: Vec[PgHookEvent] = vec.new_vec();
+    values
+}
+
+pub fn empty_query_hooks() -> PgQueryHooks {
+    PgQueryHooks {
+        query_start: false,
+        query_end: false,
+        notice: false,
+        bytes_sent: false,
+        bytes_received: false,
+        retry_hint: false,
+        events: empty_hook_events(),
+        total_bytes_sent: 0,
+        total_bytes_received: 0,
+    }
+}
+
+pub fn register_query_start_hook(hooks: PgQueryHooks) -> PgQueryHooks {
+    PgQueryHooks {
+        query_start: true,
+        query_end: hooks.query_end,
+        notice: hooks.notice,
+        bytes_sent: hooks.bytes_sent,
+        bytes_received: hooks.bytes_received,
+        retry_hint: hooks.retry_hint,
+        events: hooks.events,
+        total_bytes_sent: hooks.total_bytes_sent,
+        total_bytes_received: hooks.total_bytes_received,
+    }
+}
+
+pub fn register_query_end_hook(hooks: PgQueryHooks) -> PgQueryHooks {
+    PgQueryHooks {
+        query_start: hooks.query_start,
+        query_end: true,
+        notice: hooks.notice,
+        bytes_sent: hooks.bytes_sent,
+        bytes_received: hooks.bytes_received,
+        retry_hint: hooks.retry_hint,
+        events: hooks.events,
+        total_bytes_sent: hooks.total_bytes_sent,
+        total_bytes_received: hooks.total_bytes_received,
+    }
+}
+
+pub fn register_query_notice_hook(hooks: PgQueryHooks) -> PgQueryHooks {
+    PgQueryHooks {
+        query_start: hooks.query_start,
+        query_end: hooks.query_end,
+        notice: true,
+        bytes_sent: hooks.bytes_sent,
+        bytes_received: hooks.bytes_received,
+        retry_hint: hooks.retry_hint,
+        events: hooks.events,
+        total_bytes_sent: hooks.total_bytes_sent,
+        total_bytes_received: hooks.total_bytes_received,
+    }
+}
+
+pub fn register_query_bytes_sent_hook(hooks: PgQueryHooks) -> PgQueryHooks {
+    PgQueryHooks {
+        query_start: hooks.query_start,
+        query_end: hooks.query_end,
+        notice: hooks.notice,
+        bytes_sent: true,
+        bytes_received: hooks.bytes_received,
+        retry_hint: hooks.retry_hint,
+        events: hooks.events,
+        total_bytes_sent: hooks.total_bytes_sent,
+        total_bytes_received: hooks.total_bytes_received,
+    }
+}
+
+pub fn register_query_bytes_received_hook(hooks: PgQueryHooks) -> PgQueryHooks {
+    PgQueryHooks {
+        query_start: hooks.query_start,
+        query_end: hooks.query_end,
+        notice: hooks.notice,
+        bytes_sent: hooks.bytes_sent,
+        bytes_received: true,
+        retry_hint: hooks.retry_hint,
+        events: hooks.events,
+        total_bytes_sent: hooks.total_bytes_sent,
+        total_bytes_received: hooks.total_bytes_received,
+    }
+}
+
+pub fn register_query_retry_hint_hook(hooks: PgQueryHooks) -> PgQueryHooks {
+    PgQueryHooks {
+        query_start: hooks.query_start,
+        query_end: hooks.query_end,
+        notice: hooks.notice,
+        bytes_sent: hooks.bytes_sent,
+        bytes_received: hooks.bytes_received,
+        retry_hint: true,
+        events: hooks.events,
+        total_bytes_sent: hooks.total_bytes_sent,
+        total_bytes_received: hooks.total_bytes_received,
+    }
+}
+
+pub fn register_query_lifecycle_hooks(hooks: PgQueryHooks) -> PgQueryHooks {
+    register_query_end_hook(register_query_start_hook(hooks))
+}
+
+pub fn register_query_bytes_hooks(hooks: PgQueryHooks) -> PgQueryHooks {
+    register_query_bytes_received_hook(register_query_bytes_sent_hook(hooks))
+}
+
+pub fn register_all_query_hooks(hooks: PgQueryHooks) -> PgQueryHooks {
+    register_query_retry_hint_hook(register_query_notice_hook(register_query_bytes_hooks(register_query_lifecycle_hooks(hooks))))
+}
+
+fn hooks_with_event(hooks: PgQueryHooks, event: PgHookEvent) -> PgQueryHooks {
+    PgQueryHooks {
+        query_start: hooks.query_start,
+        query_end: hooks.query_end,
+        notice: hooks.notice,
+        bytes_sent: hooks.bytes_sent,
+        bytes_received: hooks.bytes_received,
+        retry_hint: hooks.retry_hint,
+        events: vec.push(hooks.events, event),
+        total_bytes_sent: hooks.total_bytes_sent,
+        total_bytes_received: hooks.total_bytes_received,
+    }
+}
+
+fn hooks_with_sent_total(hooks: PgQueryHooks, bytes_sent: Int) -> PgQueryHooks {
+    PgQueryHooks {
+        query_start: hooks.query_start,
+        query_end: hooks.query_end,
+        notice: hooks.notice,
+        bytes_sent: hooks.bytes_sent,
+        bytes_received: hooks.bytes_received,
+        retry_hint: hooks.retry_hint,
+        events: hooks.events,
+        total_bytes_sent: hooks.total_bytes_sent + bytes_sent,
+        total_bytes_received: hooks.total_bytes_received,
+    }
+}
+
+fn hooks_with_received_total(hooks: PgQueryHooks, bytes_received: Int) -> PgQueryHooks {
+    PgQueryHooks {
+        query_start: hooks.query_start,
+        query_end: hooks.query_end,
+        notice: hooks.notice,
+        bytes_sent: hooks.bytes_sent,
+        bytes_received: hooks.bytes_received,
+        retry_hint: hooks.retry_hint,
+        events: hooks.events,
+        total_bytes_sent: hooks.total_bytes_sent,
+        total_bytes_received: hooks.total_bytes_received + bytes_received,
+    }
+}
+
+fn retry_hint_is_retryable(hint: PgRetryHint) -> Bool {
+    match hint {
+        NotRetryable() => false,
+        _ => true,
+    }
+}
+
+fn hook_event(
+    kind: PgHookEventKind,
+    sql: String,
+    latency_ms: Int,
+    success: Bool,
+    bytes: Int,
+    notice: PgServerError,
+    hint: PgRetryHint,
+    retryable: Bool,
+) -> PgHookEvent {
+    PgHookEvent {
+        kind: kind,
+        sql: sql,
+        latency_ms: latency_ms,
+        success: success,
+        bytes: bytes,
+        notice: notice,
+        retry_hint: hint,
+        retryable: retryable,
+    }
+}
+
+pub fn invoke_query_start_hook(hooks: PgQueryHooks, sql: String) -> PgQueryHooks {
+    if hooks.query_start {
+        hooks_with_event(
+            hooks,
+            hook_event(
+                QueryStart(),
+                sql,
+                0,
+                false,
+                0,
+                empty_server_error(),
+                NotRetryable(),
+                false,
+            ),
+        )
+    } else {
+        hooks
+    }
+}
+
+pub fn invoke_query_end_hook(hooks: PgQueryHooks, sql: String, latency_ms: Int, success: Bool) -> PgQueryHooks {
+    let normalized_latency = if latency_ms < 0 { 0 } else { latency_ms };
+    if hooks.query_end {
+        hooks_with_event(
+            hooks,
+            hook_event(
+                QueryEnd(),
+                sql,
+                normalized_latency,
+                success,
+                0,
+                empty_server_error(),
+                NotRetryable(),
+                false,
+            ),
+        )
+    } else {
+        hooks
+    }
+}
+
+pub fn invoke_query_notice_hook(hooks: PgQueryHooks, sql: String, notice: PgServerError) -> PgQueryHooks {
+    if hooks.notice {
+        hooks_with_event(
+            hooks,
+            hook_event(
+                NoticeObserved(),
+                sql,
+                0,
+                false,
+                0,
+                notice,
+                NotRetryable(),
+                false,
+            ),
+        )
+    } else {
+        hooks
+    }
+}
+
+pub fn invoke_query_bytes_sent_hook(hooks: PgQueryHooks, sql: String, sent: Int) -> PgQueryHooks {
+    let normalized = if sent < 0 { 0 } else { sent };
+    let tracked = hooks_with_sent_total(hooks, normalized);
+    if tracked.bytes_sent {
+        hooks_with_event(
+            tracked,
+            hook_event(
+                BytesSent(),
+                sql,
+                0,
+                false,
+                normalized,
+                empty_server_error(),
+                NotRetryable(),
+                false,
+            ),
+        )
+    } else {
+        tracked
+    }
+}
+
+pub fn invoke_query_bytes_received_hook(hooks: PgQueryHooks, sql: String, received: Int) -> PgQueryHooks {
+    let normalized = if received < 0 { 0 } else { received };
+    let tracked = hooks_with_received_total(hooks, normalized);
+    if tracked.bytes_received {
+        hooks_with_event(
+            tracked,
+            hook_event(
+                BytesReceived(),
+                sql,
+                0,
+                false,
+                normalized,
+                empty_server_error(),
+                NotRetryable(),
+                false,
+            ),
+        )
+    } else {
+        tracked
+    }
+}
+
+pub fn invoke_query_retry_hint_hook(hooks: PgQueryHooks, sql: String, hint: PgRetryHint) -> PgQueryHooks {
+    let retryable = retry_hint_is_retryable(hint);
+    if hooks.retry_hint {
+        hooks_with_event(
+            hooks,
+            hook_event(
+                RetryHint(),
+                sql,
+                0,
+                false,
+                0,
+                empty_server_error(),
+                hint,
+                retryable,
+            ),
+        )
+    } else {
+        hooks
+    }
+}
+
+fn query_latency_ms(start_ms: Int) -> Int effects { time } capabilities { time } {
+    let now = time.monotonic_ms();
+    if now < start_ms {
+        0
+    } else {
+        now - start_ms
     }
 }
 
@@ -372,13 +863,16 @@ fn close_stream_and_mark_closed(client: PgClient) -> Result[PgClient, PgError] e
 }
 
 fn tag_empty_query_response() -> Int { 73 }
+fn tag_notification_response() -> Int { 65 }
 
 fn is_startup_ignorable_tag(tag: Int) -> Bool {
     tag == tag_notice_response()
+        || tag == tag_notification_response()
 }
 
 fn is_query_ignorable_tag(tag: Int) -> Bool {
     tag == tag_notice_response()
+        || tag == tag_notification_response()
         || tag == tag_parse_complete()
         || tag == tag_bind_complete()
         || tag == tag_close_complete()
@@ -389,6 +883,7 @@ fn is_query_ignorable_tag(tag: Int) -> Bool {
 
 fn is_prepare_ignorable_tag(tag: Int) -> Bool {
     tag == tag_notice_response()
+        || tag == tag_notification_response()
         || tag == tag_parse_complete()
         || tag == tag_bind_complete()
         || tag == tag_close_complete()
@@ -417,8 +912,227 @@ fn client_concat2(a: String, b: String) -> String {
     string.format("{0}{1}", vec.append(vec.vec_of(a), vec.vec_of(b)))
 }
 
+fn clone_string(value: String) -> String {
+    client_concat2(value, "")
+}
+
 fn string_equals(left: String, right: String) -> Bool {
     string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn clone_client_state(client: PgClient) -> PgClient {
+    PgClient {
+        stream: client.stream,
+        config: client.config,
+        backend_pid: client.backend_pid,
+        backend_key: client.backend_key,
+        txn_status: client.txn_status,
+        parameters: client.parameters,
+        type_hints: client.type_hints,
+        extension_codecs: client.extension_codecs,
+        closed: client.closed,
+    }
+}
+
+fn prepared_statement_cache_entry(key: String, statement_name: String) -> PgPreparedStatementCacheEntry {
+    PgPreparedStatementCacheEntry {
+        key: key,
+        statement_name: statement_name,
+    }
+}
+
+fn fallback_prepared_statement_cache_entry() -> PgPreparedStatementCacheEntry {
+    prepared_statement_cache_entry("", "")
+}
+
+fn prepared_statement_cache_is_active(cache: PgPreparedStatementCache) -> Bool {
+    cache.enabled && cache.max_entries > 0
+}
+
+fn prepared_statement_cache_normalize_max_entries(max_entries: Int) -> Int {
+    if max_entries <= 0 {
+        0
+    } else {
+        max_entries
+    }
+}
+
+fn prepared_statement_cache_normalize_next_statement_id(next_statement_id: Int) -> Int {
+    if next_statement_id <= 0 {
+        1
+    } else {
+        next_statement_id
+    }
+}
+
+fn prepared_statement_cache_with_entries(cache: PgPreparedStatementCache, entries: Vec[PgPreparedStatementCacheEntry]) -> PgPreparedStatementCache {
+    let normalized_max_entries = prepared_statement_cache_normalize_max_entries(cache.max_entries);
+    PgPreparedStatementCache {
+        enabled: cache.enabled && normalized_max_entries > 0,
+        max_entries: normalized_max_entries,
+        next_statement_id: prepared_statement_cache_normalize_next_statement_id(cache.next_statement_id),
+        entries: entries,
+    }
+}
+
+fn prepared_statement_cache_with_next_statement_id(cache: PgPreparedStatementCache, next_statement_id: Int) -> PgPreparedStatementCache {
+    let normalized_max_entries = prepared_statement_cache_normalize_max_entries(cache.max_entries);
+    PgPreparedStatementCache {
+        enabled: cache.enabled && normalized_max_entries > 0,
+        max_entries: normalized_max_entries,
+        next_statement_id: prepared_statement_cache_normalize_next_statement_id(next_statement_id),
+        entries: cache.entries,
+    }
+}
+
+fn prepared_statement_cache_entries_without_key(entries: Vec[PgPreparedStatementCacheEntry], key: String) -> Vec[PgPreparedStatementCacheEntry] {
+    let mut out: Vec[PgPreparedStatementCacheEntry] = empty_prepared_statement_cache_entries();
+    let mut i = 0;
+    while i < entries.len {
+        let entry = match vec.get(entries, i) {
+            Some(v) => v,
+            None => fallback_prepared_statement_cache_entry(),
+        };
+        if string_equals(entry.key, key) {
+            out = out;
+        } else {
+            out = vec.push(out, entry);
+        };
+        i = i + 1;
+    };
+    out
+}
+
+fn prepared_statement_cache_oid_signature(parameter_type_oids: Vec[Int]) -> String {
+    let mut signature = "";
+    let mut i = 0;
+    while i < parameter_type_oids.len {
+        if i > 0 {
+            signature = client_concat2(signature, ",");
+        } else {
+            signature = signature;
+        };
+        let oid = match vec.get(parameter_type_oids, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        signature = client_concat2(signature, string.int_to_string(oid));
+        i = i + 1;
+    };
+    signature
+}
+
+pub fn prepared_statement_cache_key(sql: String, parameter_type_oids: Vec[Int]) -> String {
+    string.format(
+        "{0}|{1}",
+        vec.append(
+            vec.vec_of(sql),
+            vec.vec_of(prepared_statement_cache_oid_signature(parameter_type_oids))
+        ),
+    )
+}
+
+pub fn prepared_statement_cache_lookup(cache: PgPreparedStatementCache, key: String) -> PgPreparedStatementCacheLookupOutcome {
+    if !prepared_statement_cache_is_active(cache) {
+        PgPreparedStatementCacheLookupOutcome {
+            cache: prepared_statement_cache_with_entries(cache, cache.entries),
+            statement_name: "",
+            hit: false,
+        }
+    } else {
+        let mut found = false;
+        let mut matched = fallback_prepared_statement_cache_entry();
+        let mut reordered: Vec[PgPreparedStatementCacheEntry] = empty_prepared_statement_cache_entries();
+        let mut i = 0;
+        while i < cache.entries.len {
+            let entry = match vec.get(cache.entries, i) {
+                Some(v) => v,
+                None => fallback_prepared_statement_cache_entry(),
+            };
+            if !found && string_equals(entry.key, key) {
+                found = true;
+                matched = entry;
+            } else {
+                reordered = vec.push(reordered, entry);
+            };
+            i = i + 1;
+        };
+        let touched_entries = if found {
+            vec.push(reordered, matched)
+        } else {
+            cache.entries
+        };
+        PgPreparedStatementCacheLookupOutcome {
+            cache: prepared_statement_cache_with_entries(cache, touched_entries),
+            statement_name: if found { matched.statement_name } else { "" },
+            hit: found,
+        }
+    }
+}
+
+pub fn prepared_statement_cache_store(cache: PgPreparedStatementCache, key: String, statement_name: String) -> PgPreparedStatementCacheStoreOutcome {
+    if !prepared_statement_cache_is_active(cache) {
+        PgPreparedStatementCacheStoreOutcome {
+            cache: prepared_statement_cache_with_entries(cache, cache.entries),
+            evicted_statement_name: None(),
+        }
+    } else {
+        let deduped = prepared_statement_cache_entries_without_key(cache.entries, key);
+        let appended = vec.push(deduped, prepared_statement_cache_entry(key, statement_name));
+        if appended.len <= cache.max_entries {
+            PgPreparedStatementCacheStoreOutcome {
+                cache: prepared_statement_cache_with_entries(cache, appended),
+                evicted_statement_name: None(),
+            }
+        } else {
+            let evicted = match vec.get(appended, 0) {
+                Some(v) => v,
+                None => fallback_prepared_statement_cache_entry(),
+            };
+            let mut kept: Vec[PgPreparedStatementCacheEntry] = empty_prepared_statement_cache_entries();
+            let mut i = 1;
+            while i < appended.len {
+                let entry = match vec.get(appended, i) {
+                    Some(v) => v,
+                    None => fallback_prepared_statement_cache_entry(),
+                };
+                kept = vec.push(kept, entry);
+                i = i + 1;
+            };
+            PgPreparedStatementCacheStoreOutcome {
+                cache: prepared_statement_cache_with_entries(cache, kept),
+                evicted_statement_name: Some(evicted.statement_name),
+            }
+        }
+    }
+}
+
+fn prepared_statement_cache_reserve_statement_name(cache: PgPreparedStatementCache) -> PgPreparedStatementCacheNameReservation {
+    let id = prepared_statement_cache_normalize_next_statement_id(cache.next_statement_id);
+    PgPreparedStatementCacheNameReservation {
+        cache: prepared_statement_cache_with_next_statement_id(cache, id + 1),
+        statement_name: string.format("pcache_{0}", vec.vec_of(string.int_to_string(id))),
+    }
+}
+
+pub fn prepared_statement_cache_apply_close_result(fallback_client: PgClient, close_result: Result[PgClient, PgError]) -> PgClient {
+    match close_result {
+        Ok(next_client) => next_client,
+        Err(_) => fallback_client,
+    }
+}
+
+fn close_evicted_prepared_statement(client: PgClient, evicted_statement_name: Option[String]) -> PgClient effects { net, time } capabilities { net, time } {
+    match evicted_statement_name {
+        None => client,
+        Some(name) => close_evicted_prepared_statement_named(client, name),
+    }
+}
+
+fn close_evicted_prepared_statement_named(client: PgClient, statement_name: String) -> PgClient effects { net, time } capabilities { net, time } {
+    let fallback = clone_client_state(client);
+    let close_result = close_prepared(client, statement_name);
+    prepared_statement_cache_apply_close_result(fallback, close_result)
 }
 
 fn cursor_name_byte_allowed(byte_value: Int) -> Bool {
@@ -789,6 +1503,158 @@ pub fn connect(config: PgConfig) -> Result[PgClient, PgError] effects { net, tim
     }
 }
 
+pub fn connect_failover(config: PgFailoverConfig) -> Result[PgClient, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    let normalized = normalize_failover_config(config);
+    if is_error(normalized) {
+        Err(error_of(normalized, config_error("invalid failover configuration")))
+    } else {
+        let cfg = match normalized {
+            Ok(v) => v,
+            Err(_) => default_failover_config(default_config()),
+        };
+        connect_failover_normalized(cfg)
+    }
+}
+
+fn connect_failover_normalized(config: PgFailoverConfig) -> Result[PgClient, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    let host_count = config.hosts.len;
+    if host_count == 0 {
+        Err(config_error("failover hosts must not be empty"))
+    } else {
+        let random_start = failover_random_start_index(host_count, config.strategy);
+        let mut host_offset = 0;
+        let mut last_error = protocol_error("failover connection attempts exhausted");
+        let mut connected_ok = false;
+        let mut accepted = fallback_client(config.base, byte_stream_from_tcp(0));
+        let _configured_delay_ms = config.retry_delay_ms;
+        while host_offset < host_count && !connected_ok {
+            let host_index = failover_host_index(config.strategy, host_count, host_offset, random_start);
+            let target = match vec.get(config.hosts, host_index) {
+                Some(v) => v,
+                None => PgFailoverHost {
+                    host: config.base.host,
+                    port: config.base.port,
+                },
+            };
+            let mut retry = 0;
+            while retry <= config.max_retries_per_host && !connected_ok {
+                let target_cfg = set_host_port(config.base, target.host, target.port);
+                let connected_raw = connect(target_cfg);
+                if is_error(connected_raw) {
+                    last_error = error_of(connected_raw, last_error);
+                } else {
+                    let checked = ensure_target_session_attributes(
+                        match connected_raw {
+                            Ok(v) => v,
+                            Err(_) => accepted,
+                        },
+                        config.target_session_attributes
+                    );
+                    if is_error(checked) {
+                        last_error = error_of(checked, last_error);
+                    } else {
+                        connected_ok = true;
+                        accepted = match checked {
+                            Ok(v) => v,
+                            Err(_) => accepted,
+                        };
+                    }
+                };
+                retry = retry + 1;
+            };
+            host_offset = host_offset + 1;
+        };
+        if connected_ok {
+            Ok(accepted)
+        } else {
+            Err(last_error)
+        }
+    }
+}
+
+fn failover_random_start_index(host_count: Int, strategy: PgFailoverStrategy) -> Int effects { time } capabilities { time } {
+    if host_count <= 0 {
+        0
+    } else {
+        let tick = time.monotonic_ms();
+        let non_negative = if tick < 0 { -tick } else { tick };
+        match strategy {
+            Sequential() => 0,
+            Random() => non_negative % host_count,
+        }
+    }
+}
+
+fn failover_host_index(strategy: PgFailoverStrategy, host_count: Int, offset: Int, random_start: Int) -> Int {
+    if host_count <= 0 {
+        0
+    } else {
+        match strategy {
+            Sequential() => offset,
+            Random() => (random_start + offset) % host_count,
+        }
+    }
+}
+
+fn ensure_target_session_attributes(client: PgClient, attributes: PgTargetSessionAttributes) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    match attributes {
+        Any() => Ok(client),
+        ReadWrite() => ensure_target_session_read_only(client, false, "read-write"),
+        ReadOnly() => ensure_target_session_read_only(client, true, "read-only"),
+    }
+}
+
+fn ensure_target_session_read_only(client: PgClient, expected_read_only: Bool, expected_label: String) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    let probe = simple_query(client, "SHOW transaction_read_only");
+    if is_error(probe) {
+        Err(error_of(probe, protocol_error("target session attribute probe failed")))
+    } else {
+        let outcome = match probe {
+            Ok(v) => v,
+            Err(_) => fallback_query_outcome(client),
+        };
+        let actual = parse_transaction_read_only_flag(outcome.result);
+        if actual == expected_read_only {
+            Ok(outcome.client)
+        } else {
+            let closed = close(outcome.client);
+            let _close_observed = match closed {
+                Ok(v) => v.closed,
+                Err(_) => false,
+            };
+            Err(protocol_error(string.format(
+                "target_session_attributes={0} not satisfied",
+                vec.vec_of(expected_label)
+            )))
+        }
+    }
+}
+
+fn parse_transaction_read_only_flag(result: PgResult) -> Bool {
+    let normalized = string.to_lower(string.trim(first_result_cell_text(result)));
+    string_equals(normalized, "on")
+    || string_equals(normalized, "true")
+    || string_equals(normalized, "1")
+    || string_equals(normalized, "yes")
+}
+
+fn first_result_cell_text(result: PgResult) -> String {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow {
+            values: vec.new_vec(),
+        },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    match cell {
+        Some(v) => v,
+        None => "",
+    }
+}
+
 fn connect_with_config(cfg: PgConfig) -> Result[PgClient, PgError] effects { net, time, rand } capabilities { net, time, rand } {
     let addr = address(cfg);
     match tcp_connect(addr, cfg.connect_timeout_ms) {
@@ -852,6 +1718,68 @@ pub fn simple_query(client: PgClient, sql: String) -> Result[PgQueryOutcome, PgE
     }
 }
 
+fn observed_query_error(sql: String, hooks: PgQueryHooks, started_at: Int, err: PgError) -> PgObservedQueryOutcome effects { time } capabilities { time } {
+    let hinted = invoke_query_retry_hint_hook(hooks, sql, retry_hint(err));
+    let finalized = invoke_query_end_hook(hinted, sql, query_latency_ms(started_at), false);
+    PgObservedQueryOutcome {
+        hooks: finalized,
+        outcome: Err(err),
+    }
+}
+
+fn observed_query_success(sql: String, hooks: PgQueryHooks, started_at: Int, outcome: PgQueryOutcome) -> PgObservedQueryOutcome effects { time } capabilities { time } {
+    let finalized = invoke_query_end_hook(hooks, sql, query_latency_ms(started_at), true);
+    PgObservedQueryOutcome {
+        hooks: finalized,
+        outcome: Ok(outcome),
+    }
+}
+
+pub fn simple_query_with_hooks(client: PgClient, sql: String, hooks: PgQueryHooks) -> PgObservedQueryOutcome effects { net, time } capabilities { net, time } {
+    let started_at = time.monotonic_ms();
+    let observed_start = invoke_query_start_hook(hooks, sql);
+    let open_raw = ensure_open(client);
+    if is_error(open_raw) {
+        observed_query_error(sql, observed_start, started_at, error_of(open_raw, Closed()))
+    } else {
+        let open_client = match open_raw {
+            Ok(v) => v,
+            Err(_) => fallback_client(default_config(), byte_stream_from_tcp(0)),
+        };
+        let payload_raw = encode_query_message(sql);
+        if is_error(payload_raw) {
+            observed_query_error(sql, observed_start, started_at, error_of(payload_raw, protocol_error("query encode failed")))
+        } else {
+            let payload = match payload_raw {
+                Ok(v) => v,
+                Err(_) => bytes.empty(),
+            };
+            let sent = send_frame(open_client.stream, open_client.config.io_timeout_ms, payload);
+            if is_error(sent) {
+                observed_query_error(sql, observed_start, started_at, error_of(sent, protocol_error("query frame send failed")))
+            } else {
+                let sent_bytes = match sent {
+                    Ok(v) => v,
+                    Err(_) => 0,
+                };
+                let with_sent = invoke_query_bytes_sent_hook(observed_start, sql, sent_bytes);
+                match read_query_response_batch_with_hooks(open_client, sql, with_sent) {
+                    Ok(observed_batch) => observed_query_success(
+                        sql,
+                        observed_batch.hooks,
+                        started_at,
+                        PgQueryOutcome {
+                            client: observed_batch.client,
+                            result: last_result_or_empty(observed_batch.results),
+                        },
+                    ),
+                    Err(observed_err) => observed_query_error(sql, observed_err.hooks, started_at, observed_err.error),
+                }
+            }
+        }
+    }
+}
+
 pub fn simple_query_typed(client: PgClient, sql: String) -> Result[PgTypedQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
     match ensure_open(client) {
         Ok(open_client) => match simple_query_batch(open_client, sql) {
@@ -911,6 +1839,214 @@ pub fn execute_batch(client: PgClient, sql: String) -> Result[PgBatchQueryOutcom
     }
 }
 
+fn subscribe_open_client(open_client: PgClient, channel: String) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    let trimmed = string.trim(channel);
+    if !notification_channel_is_valid(trimmed) {
+        Err(config_error("invalid notification channel: use letters, digits, underscore, max 63 chars, no leading digit"))
+    } else {
+        match simple_query(open_client, client_concat2("LISTEN ", trimmed)) {
+            Ok(outcome) => Ok(outcome.client),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+fn unsubscribe_open_client(open_client: PgClient, channel: String) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    let trimmed = string.trim(channel);
+    if !notification_channel_is_valid(trimmed) {
+        Err(config_error("invalid notification channel: use letters, digits, underscore, max 63 chars, no leading digit"))
+    } else {
+        match simple_query(open_client, client_concat2("UNLISTEN ", trimmed)) {
+            Ok(outcome) => Ok(outcome.client),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+pub fn subscribe(client: PgClient, channel: String) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Err(err) => Err(err),
+        Ok(open_client) => subscribe_open_client(open_client, channel),
+    }
+}
+
+pub fn unsubscribe(client: PgClient, channel: String) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Err(err) => Err(err),
+        Ok(open_client) => unsubscribe_open_client(open_client, channel),
+    }
+}
+
+pub fn parse_notification_response(payload: Bytes) -> Result[PgNotification, PgError] {
+    let buf = buffer_from_bytes(payload);
+    let pid_raw = map_read_i32_local(buf_read_i32_be(buf));
+    if is_error(pid_raw) {
+        Err(error_of(pid_raw, protocol_error("notification backend pid decode failed")))
+    } else {
+        let channel_raw = map_read_cstring_local(buf_read_cstring(buf));
+        if is_error(channel_raw) {
+            Err(error_of(channel_raw, protocol_error("notification channel decode failed")))
+        } else {
+            let payload_raw = map_read_cstring_local(buf_read_cstring(buf));
+            if is_error(payload_raw) {
+                Err(error_of(payload_raw, protocol_error("notification payload decode failed")))
+            } else {
+                Ok(PgNotification {
+                    backend_pid: match pid_raw {
+                        Ok(v) => v,
+                        Err(_) => 0,
+                    },
+                    channel: match channel_raw {
+                        Ok(v) => v,
+                        Err(_) => "",
+                    },
+                    payload: match payload_raw {
+                        Ok(v) => v,
+                        Err(_) => "",
+                    },
+                })
+            }
+        }
+    }
+}
+
+fn empty_notification_poll_outcome() -> PgNotificationPollOutcome {
+    PgNotificationPollOutcome {
+        client: fallback_client(default_config(), byte_stream_from_tcp(0)),
+        notification: None(),
+    }
+}
+
+fn client_with_backend_key_fields(client: PgClient, backend_pid: Int, backend_key: Int) -> PgClient {
+    PgClient {
+        stream: client.stream,
+        config: client.config,
+        backend_pid: backend_pid,
+        backend_key: backend_key,
+        txn_status: client.txn_status,
+        parameters: client.parameters,
+        type_hints: client.type_hints,
+        extension_codecs: client.extension_codecs,
+        closed: client.closed,
+    }
+}
+
+fn poll_notification_open(client: PgClient) -> Result[PgNotificationPollOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let mut next = client;
+    let mut out = empty_notification_poll_outcome();
+    let mut done = false;
+    let mut failed = false;
+    let mut failure = protocol_error("notification poll failed");
+
+    while !done && !failed {
+        let message_raw = read_message(next.stream, next.config.max_frame_bytes, next.config.io_timeout_ms);
+        if is_error(message_raw) {
+            let err = error_of(message_raw, failure);
+            if is_transport_timeout(err) {
+                out = PgNotificationPollOutcome {
+                    client: next,
+                    notification: None(),
+                };
+                done = true;
+            } else {
+                failed = true;
+                failure = err;
+            }
+        } else {
+            let msg = match message_raw {
+                Ok(v) => v,
+                Err(_) => parse_message_frame(0, bytes.empty()),
+            };
+            if msg.tag == tag_notification_response() {
+                let parsed = parse_notification_response(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    out = PgNotificationPollOutcome {
+                        client: next,
+                        notification: Some(match parsed {
+                            Ok(v) => v,
+                            Err(_) => empty_notification(),
+                        }),
+                    };
+                    done = true;
+                }
+            } else if msg.tag == tag_parameter_status() {
+                let parsed = parse_parameter_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    next = client_with_parameter_status(
+                        next,
+                        match parsed {
+                            Ok(v) => v,
+                            Err(_) => empty_parameter_status(),
+                        },
+                    );
+                }
+            } else if msg.tag == tag_backend_key_data() {
+                let parsed = parse_backend_key_data(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let values = match parsed {
+                        Ok(v) => v,
+                        Err(_) => empty_int_values(),
+                    };
+                    next = client_with_backend_key_fields(next, backend_key_pid(values), backend_key_secret(values));
+                }
+            } else if msg.tag == tag_ready_for_query() {
+                let parsed = parse_ready_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    next = client_with_txn_status(
+                        next,
+                        match parsed {
+                            Ok(v) => v,
+                            Err(_) => next.txn_status,
+                        },
+                    );
+                }
+            } else if msg.tag == tag_error_response() {
+                let parsed = parse_server_error(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    failed = true;
+                    failure = Server(match parsed {
+                        Ok(v) => v,
+                        Err(_) => empty_server_error(),
+                    });
+                }
+            } else if is_query_ignorable_tag(msg.tag) {
+                next = next;
+            } else {
+                failed = true;
+                failure = unexpected_tag_error("notification poll", msg.tag);
+            }
+        }
+    };
+
+    if failed {
+        Err(failure)
+    } else {
+        Ok(out)
+    }
+}
+
+pub fn poll_notification(client: PgClient) -> Result[PgNotificationPollOutcome, PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Err(err) => Err(err),
+        Ok(open_client) => poll_notification_open(open_client),
+    }
+}
+
 pub fn begin(client: PgClient) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
     match ensure_open(client) {
         Ok(open_client) => match simple_query(open_client, "BEGIN") {
@@ -943,6 +2079,17 @@ pub fn rollback(client: PgClient) -> Result[PgClient, PgError] effects { net, ti
 
 fn savepoint_name_is_valid(name: String) -> Bool {
     cursor_name_is_valid(name)
+}
+
+fn notification_channel_is_valid(channel: String) -> Bool {
+    cursor_name_is_valid(channel)
+}
+
+fn is_transport_timeout(err: PgError) -> Bool {
+    match retry_hint(err) {
+        TransportTimeout() => true,
+        _ => false,
+    }
 }
 
 pub fn savepoint(client: PgClient, name: String) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
@@ -1364,7 +2511,7 @@ fn read_copy_out_start_response(client: PgClient) -> Result[PgCopyOutStartOutcom
                         Err(_) => empty_server_error(),
                     });
                 }
-            } else if msg.tag == tag_notice_response() {
+            } else if msg.tag == tag_notice_response() || msg.tag == tag_notification_response() {
                 next = next;
             } else {
                 failed = true;
@@ -1445,7 +2592,7 @@ fn read_copy_in_start_response(client: PgClient) -> Result[PgCopyInStartOutcome,
                         Err(_) => empty_server_error(),
                     });
                 }
-            } else if msg.tag == tag_notice_response() {
+            } else if msg.tag == tag_notice_response() || msg.tag == tag_notification_response() {
                 next = next;
             } else {
                 failed = true;
@@ -1698,7 +2845,7 @@ fn read_copy_out_next(client: PgClient, copy: PgCopyOut) -> Result[PgCopyOutRead
                         Err(_) => empty_server_error(),
                     });
                 }
-            } else if msg.tag == tag_notice_response() {
+            } else if msg.tag == tag_notice_response() || msg.tag == tag_notification_response() {
                 next = next;
             } else {
                 failed = true;
@@ -1894,14 +3041,249 @@ pub fn fail_copy_in(client: PgClient, copy: PgCopyIn, message: String) -> Result
     }
 }
 
+fn fallback_pg_param() -> PgParam {
+    let out: PgParam = DbNull();
+    out
+}
+
+fn prepare_cast_name_for_param(param: PgParam) -> String {
+    match param_type_hint_for_param(param) {
+        Some(hint) => if hint.oid > 0 && string.len(string.trim(hint.type_name)) > 0 {
+            hint.type_name
+        } else {
+            ""
+        },
+        None => "",
+    }
+}
+
+fn prepare_param_plan(params: Vec[PgParam]) -> PgPrepareParamPlan {
+    let mut parameter_type_oids: Vec[Int] = vec.new_vec();
+    let mut cast_type_names: Vec[String] = vec.new_vec();
+    let mut i = 0;
+    while i < params.len {
+        let param_for_oid = match vec.get(params, i) {
+            Some(v) => v,
+            None => fallback_pg_param(),
+        };
+        let param_for_cast = match vec.get(params, i) {
+            Some(v) => v,
+            None => fallback_pg_param(),
+        };
+        parameter_type_oids = vec.push(parameter_type_oids, pg_default_type_oid_for_param(param_for_oid));
+        cast_type_names = vec.push(cast_type_names, prepare_cast_name_for_param(param_for_cast));
+        i = i + 1;
+    };
+    PgPrepareParamPlan {
+        parameter_type_oids: parameter_type_oids,
+        cast_type_names: cast_type_names,
+    }
+}
+
+fn merge_explicit_type_hints(inferred_type_oids: Vec[Int], explicit_type_hints: Vec[Int]) -> Vec[Int] {
+    let output_len = if inferred_type_oids.len > explicit_type_hints.len {
+        inferred_type_oids.len
+    } else {
+        explicit_type_hints.len
+    };
+    let mut merged: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    while i < output_len {
+        let inferred = match vec.get(inferred_type_oids, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        let explicit = match vec.get(explicit_type_hints, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        if explicit > 0 {
+            merged = vec.push(merged, explicit);
+        } else {
+            merged = vec.push(merged, inferred);
+        };
+        i = i + 1;
+    };
+    merged
+}
+
+fn placeholder_digit_value(ch: String) -> Int {
+    let raw = bytes_to_int_values(bytes.from_string(ch));
+    let b = match vec.get(raw, 0) {
+        Some(v) => v,
+        None => -1,
+    };
+    if b >= 48 && b <= 57 {
+        b - 48
+    } else {
+        -1
+    }
+}
+
+fn parse_placeholder_token(sql: String, start_index: Int) -> PgPlaceholderToken {
+    let sql_len = string.len(sql);
+    let mut cursor = start_index + 1;
+    let mut number = 0;
+    let mut saw_digit = false;
+    while cursor < sql_len {
+        let ch = string.substring(sql, cursor, cursor + 1);
+        let digit = placeholder_digit_value(ch);
+        if digit >= 0 {
+            saw_digit = true;
+            number = (number * 10) + digit;
+            cursor = cursor + 1;
+        } else {
+            cursor = cursor;
+            break;
+        }
+    };
+    PgPlaceholderToken {
+        valid: saw_digit,
+        number: number,
+        next_index: cursor,
+    }
+}
+
+fn placeholder_already_casted(sql: String, token_end: Int) -> Bool {
+    let sql_len = string.len(sql);
+    if token_end + 1 >= sql_len {
+        false
+    } else {
+        string_equals(string.substring(sql, token_end, token_end + 2), "::")
+    }
+}
+
+fn rewrite_sql_with_param_identity_casts(sql: String, cast_type_names: Vec[String]) -> String {
+    let mut out = "";
+    let mut i = 0;
+    let sql_len = string.len(sql);
+    while i < sql_len {
+        let ch = string.substring(sql, i, i + 1);
+        if string_equals(ch, "$") {
+            let parsed = parse_placeholder_token(sql, i);
+            if parsed.valid {
+                let token = string.substring(sql, i, parsed.next_index);
+                let cast_name = if parsed.number <= 0 {
+                    ""
+                } else {
+                    match vec.get(cast_type_names, parsed.number - 1) {
+                        Some(v) => v,
+                        None => "",
+                    }
+                };
+                let apply_cast = string.len(string.trim(cast_name)) > 0 && !placeholder_already_casted(sql, parsed.next_index);
+                if apply_cast {
+                    let casted = string.format(
+                        "({0}::{1})",
+                        vec.append(
+                            vec.vec_of(token),
+                            vec.vec_of(cast_name)
+                        ),
+                    );
+                    out = client_concat2(out, casted);
+                } else {
+                    out = client_concat2(out, token);
+                };
+                i = parsed.next_index;
+            } else {
+                out = client_concat2(out, ch);
+                i = i + 1;
+            }
+        } else {
+            out = client_concat2(out, ch);
+            i = i + 1;
+        }
+    };
+    out
+}
+
+fn prepare_cached_after_miss(outcome: PgPrepareOutcome, cache: PgPreparedStatementCache, cache_key: String) -> PgPrepareCachedOutcome effects { net, time } capabilities { net, time } {
+    let stored = prepared_statement_cache_store(cache, cache_key, outcome.statement.name);
+    let next_client = close_evicted_prepared_statement(outcome.client, stored.evicted_statement_name);
+    PgPrepareCachedOutcome {
+        client: next_client,
+        cache: stored.cache,
+        statement_name: outcome.statement.name,
+        cache_hit: false,
+    }
+}
+
+pub fn prepare_cached(client: PgClient, cache: PgPreparedStatementCache, sql: String) -> Result[PgPrepareCachedOutcome, PgError] effects { net, time } capabilities { net, time } {
+    prepare_cached_with_param_oids(client, cache, sql, empty_int_values())
+}
+
+pub fn prepare_cached_with_param_oids(client: PgClient, cache: PgPreparedStatementCache, sql: String, parameter_type_oids: Vec[Int]) -> Result[PgPrepareCachedOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let cache_state = prepared_statement_cache_with_entries(cache, cache.entries);
+    if !prepared_statement_cache_is_active(cache_state) {
+        let reserved = prepared_statement_cache_reserve_statement_name(cache_state);
+        match prepare_with_param_oids(client, reserved.statement_name, sql, parameter_type_oids) {
+            Ok(outcome) => Ok(PgPrepareCachedOutcome {
+                client: outcome.client,
+                cache: reserved.cache,
+                statement_name: outcome.statement.name,
+                cache_hit: false,
+            }),
+            Err(err) => Err(err),
+        }
+    } else {
+        let cache_key = prepared_statement_cache_key(sql, parameter_type_oids);
+        let lookup = prepared_statement_cache_lookup(cache_state, clone_string(cache_key));
+        if lookup.hit {
+            Ok(PgPrepareCachedOutcome {
+                client: client,
+                cache: lookup.cache,
+                statement_name: lookup.statement_name,
+                cache_hit: true,
+            })
+        } else {
+            let reserved = prepared_statement_cache_reserve_statement_name(lookup.cache);
+            match prepare_with_param_oids(client, reserved.statement_name, sql, parameter_type_oids) {
+                Ok(outcome) => Ok(prepare_cached_after_miss(outcome, reserved.cache, cache_key)),
+                Err(err) => Err(err),
+            }
+        }
+    }
+}
+
+pub fn prepare_cached_with_param_hints(client: PgClient, cache: PgPreparedStatementCache, sql: String, params: Vec[PgParam], explicit_type_hints: Vec[Int]) -> Result[PgPrepareCachedOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let plan = prepare_param_plan(params);
+    let parameter_type_oids = merge_explicit_type_hints(plan.parameter_type_oids, explicit_type_hints);
+    let prepared_sql = rewrite_sql_with_param_identity_casts(sql, plan.cast_type_names);
+    prepare_cached_with_param_oids(client, cache, prepared_sql, parameter_type_oids)
+}
+
+pub fn prepare_cached_with_params(client: PgClient, cache: PgPreparedStatementCache, sql: String, params: Vec[PgParam]) -> Result[PgPrepareCachedOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let plan = prepare_param_plan(params);
+    let prepared_sql = rewrite_sql_with_param_identity_casts(sql, plan.cast_type_names);
+    prepare_cached_with_param_oids(client, cache, prepared_sql, plan.parameter_type_oids)
+}
+
+pub fn prepare_extended_cached(client: PgClient, cache: PgPreparedStatementCache, sql: String) -> Result[PgPrepareCachedOutcome, PgError] effects { net, time } capabilities { net, time } {
+    prepare_cached(client, cache, sql)
+}
+
+pub fn prepare_extended_cached_with_param_oids(client: PgClient, cache: PgPreparedStatementCache, sql: String, parameter_type_oids: Vec[Int]) -> Result[PgPrepareCachedOutcome, PgError] effects { net, time } capabilities { net, time } {
+    prepare_cached_with_param_oids(client, cache, sql, parameter_type_oids)
+}
+
+pub fn prepare_extended_cached_with_param_hints(client: PgClient, cache: PgPreparedStatementCache, sql: String, params: Vec[PgParam], explicit_type_hints: Vec[Int]) -> Result[PgPrepareCachedOutcome, PgError] effects { net, time } capabilities { net, time } {
+    prepare_cached_with_param_hints(client, cache, sql, params, explicit_type_hints)
+}
+
+pub fn prepare_extended_cached_with_params(client: PgClient, cache: PgPreparedStatementCache, sql: String, params: Vec[PgParam]) -> Result[PgPrepareCachedOutcome, PgError] effects { net, time } capabilities { net, time } {
+    prepare_cached_with_params(client, cache, sql, params)
+}
+
 pub fn prepare(client: PgClient, statement_name: String, sql: String) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
     prepare_with_param_oids(client, statement_name, sql, empty_int_values())
 }
 
 pub fn prepare_with_param_oids(client: PgClient, statement_name: String, sql: String, parameter_type_oids: Vec[Int]) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
+    let statement_for_parse = clone_string(statement_name);
+    let statement_for_prepare = clone_string(statement_name);
     match ensure_open(client) {
-        Ok(open_client) => match encode_parse_message(statement_name, sql, parameter_type_oids) {
-            Ok(parse_msg) => send_prepare_frames(open_client, statement_name, parse_msg),
+        Ok(open_client) => match encode_parse_message(statement_for_parse, sql, parameter_type_oids) {
+            Ok(parse_msg) => send_prepare_frames(open_client, statement_for_prepare, parse_msg),
             Err(err) => Err(err),
         },
         Err(err) => Err(err),
@@ -1909,13 +3291,16 @@ pub fn prepare_with_param_oids(client: PgClient, statement_name: String, sql: St
 }
 
 pub fn prepare_with_param_hints(client: PgClient, statement_name: String, sql: String, params: Vec[PgParam], explicit_type_hints: Vec[Int]) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
-    let parameter_type_oids = param_type_oids_with_hints(params, explicit_type_hints);
-    prepare_with_param_oids(client, statement_name, sql, parameter_type_oids)
+    let plan = prepare_param_plan(params);
+    let parameter_type_oids = merge_explicit_type_hints(plan.parameter_type_oids, explicit_type_hints);
+    let prepared_sql = rewrite_sql_with_param_identity_casts(sql, plan.cast_type_names);
+    prepare_with_param_oids(client, statement_name, prepared_sql, parameter_type_oids)
 }
 
 pub fn prepare_with_params(client: PgClient, statement_name: String, sql: String, params: Vec[PgParam]) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
-    let parameter_type_oids = param_type_oids_for_params(params);
-    prepare_with_param_oids(client, statement_name, sql, parameter_type_oids)
+    let plan = prepare_param_plan(params);
+    let prepared_sql = rewrite_sql_with_param_identity_casts(sql, plan.cast_type_names);
+    prepare_with_param_oids(client, statement_name, prepared_sql, plan.parameter_type_oids)
 }
 
 pub fn prepare_extended(client: PgClient, statement_name: String, sql: String) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
@@ -1935,9 +3320,11 @@ pub fn prepare_extended_with_params(client: PgClient, statement_name: String, sq
 }
 
 fn send_prepare_frames(client: PgClient, statement_name: String, parse_msg: Bytes) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
-    match encode_describe_statement_message(statement_name) {
+    let statement_for_describe = clone_string(statement_name);
+    let statement_for_read = clone_string(statement_name);
+    match encode_describe_statement_message(statement_for_describe) {
         Ok(desc_msg) => match encode_sync_message() {
-            Ok(sync_msg) => send_prepare_after_sync(client, statement_name, parse_msg, desc_msg, sync_msg),
+            Ok(sync_msg) => send_prepare_after_sync(client, statement_for_read, parse_msg, desc_msg, sync_msg),
             Err(err) => Err(err),
         },
         Err(err) => Err(err),
@@ -1970,10 +3357,168 @@ pub fn execute_prepared(client: PgClient, statement_name: String, params: Vec[Op
 
 fn encode_bind_for_prepared(statement_name: String, params: Vec[PgParam], binary_results: Bool) -> Result[Bytes, PgError] {
     if binary_results {
-        encode_bind_message_typed_binary_results("", statement_name, params)
+        encode_bind_message_typed_binary_results("", clone_string(statement_name), params)
     } else {
-        encode_bind_message_typed("", statement_name, params)
+        encode_bind_message_typed("", clone_string(statement_name), params)
     }
+}
+
+fn pipeline_operation_error(context: String, op_index: Int) -> PgError {
+    protocol_error(string.format(
+        "{0} at operation index {1}",
+        vec.append(
+            vec.vec_of(context),
+            vec.vec_of(string.int_to_string(op_index))
+        ),
+    ))
+}
+
+fn pipeline_frame_error(context: String, frame_index: Int) -> PgError {
+    protocol_error(string.format(
+        "{0} at frame index {1}",
+        vec.append(
+            vec.vec_of(context),
+            vec.vec_of(string.int_to_string(frame_index))
+        ),
+    ))
+}
+
+fn pipeline_keep_first_failure(current: Option[PgError], next_error: PgError) -> Option[PgError] {
+    match current {
+        Some(existing) => Some(existing),
+        None => Some(next_error),
+    }
+}
+
+fn pipeline_operations_from_text(operations: Vec[PgPreparedPipelineTextOperation]) -> Vec[PgPreparedPipelineOperation] {
+    let mut typed: Vec[PgPreparedPipelineOperation] = vec.new_vec();
+    let mut i = 0;
+    while i < operations.len {
+        let op = match vec.get(operations, i) {
+            Some(v) => v,
+            None => fallback_prepared_pipeline_text_operation(),
+        };
+        typed = vec.push(typed, PgPreparedPipelineOperation {
+            statement_name: op.statement_name,
+            params: params_from_text(op.params),
+        });
+        i = i + 1;
+    };
+    typed
+}
+
+pub fn encode_prepared_pipeline_frames_typed(operations: Vec[PgPreparedPipelineOperation]) -> Result[Vec[Bytes], PgError] {
+    if operations.len == 0 {
+        Err(config_error("pipeline requires at least one operation"))
+    } else {
+        let mut frames: Vec[Bytes] = empty_byte_frames();
+        let mut failed = false;
+        let mut failure = protocol_error("pipeline frame encode failed");
+        let mut i = 0;
+        while i < operations.len && !failed {
+            let op = match vec.get(operations, i) {
+                Some(v) => v,
+                None => fallback_prepared_pipeline_operation(),
+            };
+            let bind_raw = encode_bind_for_prepared(op.statement_name, op.params, false);
+            if is_error(bind_raw) {
+                failed = true;
+                failure = error_of(bind_raw, pipeline_operation_error("pipeline bind frame encode failed", i));
+            } else {
+                let desc_raw = encode_describe_portal_message("");
+                if is_error(desc_raw) {
+                    failed = true;
+                    failure = error_of(desc_raw, pipeline_operation_error("pipeline describe frame encode failed", i));
+                } else {
+                    let exec_raw = encode_execute_message("", 0);
+                    if is_error(exec_raw) {
+                        failed = true;
+                        failure = error_of(exec_raw, pipeline_operation_error("pipeline execute frame encode failed", i));
+                    } else {
+                        let bind_msg = match bind_raw {
+                            Ok(v) => v,
+                            Err(_) => bytes.empty(),
+                        };
+                        let desc_msg = match desc_raw {
+                            Ok(v) => v,
+                            Err(_) => bytes.empty(),
+                        };
+                        let exec_msg = match exec_raw {
+                            Ok(v) => v,
+                            Err(_) => bytes.empty(),
+                        };
+                        frames = vec.push(frames, bind_msg);
+                        frames = vec.push(frames, desc_msg);
+                        frames = vec.push(frames, exec_msg);
+                    }
+                }
+            };
+            i = i + 1;
+        };
+        if failed {
+            Err(failure)
+        } else {
+            let sync_raw = encode_sync_message();
+            if is_error(sync_raw) {
+                Err(error_of(sync_raw, protocol_error("pipeline sync frame encode failed")))
+            } else {
+                Ok(vec.push(frames, match sync_raw {
+                    Ok(v) => v,
+                    Err(_) => bytes.empty(),
+                }))
+            }
+        }
+    }
+}
+
+fn send_prepared_pipeline_frames(client: PgClient, frames: Vec[Bytes]) -> Result[PgClient, PgError] effects { net } capabilities { net } {
+    let mut failed = false;
+    let mut failure = protocol_error("pipeline frame send failed");
+    let mut i = 0;
+    while i < frames.len && !failed {
+        let frame = match vec.get(frames, i) {
+            Some(v) => v,
+            None => bytes.empty(),
+        };
+        let sent = send_frame(client.stream, client.config.io_timeout_ms, frame);
+        if is_error(sent) {
+            failed = true;
+            failure = error_of(sent, pipeline_frame_error("pipeline frame send failed", i));
+        } else {
+            failed = failed;
+        };
+        i = i + 1;
+    };
+    if failed {
+        Err(failure)
+    } else {
+        Ok(client)
+    }
+}
+
+pub fn execute_prepared_pipeline(client: PgClient, operations: Vec[PgPreparedPipelineTextOperation]) -> Result[PgBatchQueryOutcome[PgClient], PgError] effects { net, time } capabilities { net, time } {
+    execute_prepared_pipeline_typed(client, pipeline_operations_from_text(operations))
+}
+
+pub fn execute_prepared_pipeline_typed(client: PgClient, operations: Vec[PgPreparedPipelineOperation]) -> Result[PgBatchQueryOutcome[PgClient], PgError] effects { net, time } capabilities { net, time } {
+    match ensure_open(client) {
+        Err(err) => Err(err),
+        Ok(open_client) => match encode_prepared_pipeline_frames_typed(operations) {
+            Err(err) => Err(err),
+            Ok(frames) => match send_prepared_pipeline_frames(open_client, frames) {
+                Err(err) => Err(err),
+                Ok(sent_client) => read_pipeline_query_response_batch(sent_client),
+            },
+        },
+    }
+}
+
+pub fn execute_extended_prepared_pipeline(client: PgClient, operations: Vec[PgPreparedPipelineTextOperation]) -> Result[PgBatchQueryOutcome[PgClient], PgError] effects { net, time } capabilities { net, time } {
+    execute_prepared_pipeline(client, operations)
+}
+
+pub fn execute_extended_prepared_pipeline_typed(client: PgClient, operations: Vec[PgPreparedPipelineOperation]) -> Result[PgBatchQueryOutcome[PgClient], PgError] effects { net, time } capabilities { net, time } {
+    execute_prepared_pipeline_typed(client, operations)
 }
 
 fn execute_prepared_typed_with_result_format(client: PgClient, statement_name: String, params: Vec[PgParam], binary_results: Bool) -> Result[PgQueryOutcome, PgError] effects { net, time } capabilities { net, time } {
@@ -2215,12 +3760,8 @@ fn open_stream_after_ssl_response(handle: Int, cfg: PgConfig, data: Bytes) -> Re
     };
 
     if status == 83 {
-        let tls_config = if cfg.tls_verify_server {
-            default_tls_config()
-        } else {
-            unsafe_insecure_tls_config(Some(cfg.host))
-        };
-        match tls_upgrade(handle, cfg.host, tls_config) {
+        let tls_config = tls_config_from_pg_config(cfg);
+        match tls_connect_with_config(handle, tls_config) {
             Ok(tls_stream) => Ok(byte_stream_from_tls(tls_stream)),
             Err(err) => if cfg.require_tls {
                 Err(from_tls(err))
@@ -2236,6 +3777,32 @@ fn open_stream_after_ssl_response(handle: Int, cfg: PgConfig, data: Bytes) -> Re
         }
     } else {
         Err(protocol_error("invalid SSL negotiation response"))
+    }
+}
+
+fn tls_optional_path(path: String) -> Option[String] {
+    if string.len(string.trim(path)) == 0 {
+        None()
+    } else {
+        Some(path)
+    }
+}
+
+fn tls_server_name_option(cfg: PgConfig) -> Option[String] {
+    if string.len(string.trim(cfg.host)) > 0 {
+        Some(cfg.host)
+    } else {
+        None()
+    }
+}
+
+fn tls_config_from_pg_config(cfg: PgConfig) -> TlsConfig {
+    TlsConfig {
+        verify_server: cfg.tls_verify_server,
+        ca_cert_path: tls_optional_path(cfg.tls_ca_cert_path),
+        client_cert_path: tls_optional_path(cfg.tls_client_cert_path),
+        client_key_path: tls_optional_path(cfg.tls_client_key_path),
+        server_name: tls_server_name_option(cfg),
     }
 }
 
@@ -2652,6 +4219,290 @@ fn read_query_response_batch(client: PgClient) -> Result[PgBatchQueryOutcome[PgC
     }
 }
 
+fn read_pipeline_query_response_batch(client: PgClient) -> Result[PgBatchQueryOutcome[PgClient], PgError] effects { net, time } capabilities { net, time } {
+    let mut next = client;
+    let mut result = empty_result();
+    let mut results = empty_results();
+
+    let mut done = false;
+    let mut failure: Option[PgError] = None();
+
+    while !done {
+        let message_raw = read_message(next.stream, next.config.max_frame_bytes, next.config.io_timeout_ms);
+        if is_error(message_raw) {
+            done = true;
+            failure = pipeline_keep_first_failure(
+                failure,
+                error_of(message_raw, protocol_error("pipeline response read failed"))
+            );
+        } else {
+            let msg = match message_raw {
+                Ok(v) => v,
+                Err(_) => parse_message_frame(0, bytes.empty()),
+            };
+            if msg.tag == tag_row_description() {
+                let parsed = parse_row_description(msg.payload);
+                if is_error(parsed) {
+                    done = true;
+                    failure = pipeline_keep_first_failure(failure, error_of(parsed, protocol_error("pipeline row description decode failed")));
+                } else {
+                    let cols = match parsed { Ok(v) => v, Err(_) => empty_columns() };
+                    result = PgResult {
+                        command_tag: "",
+                        affected_rows: 0,
+                        columns: cols,
+                        rows: empty_rows(),
+                    };
+                }
+            } else if msg.tag == tag_data_row() {
+                let parsed = parse_data_row_with_columns(msg.payload, result.columns);
+                if is_error(parsed) {
+                    done = true;
+                    failure = pipeline_keep_first_failure(failure, error_of(parsed, protocol_error("pipeline data row decode failed")));
+                } else {
+                    let row = match parsed {
+                        Ok(v) => v,
+                        Err(_) => empty_row(),
+                    };
+                    result = PgResult {
+                        command_tag: result.command_tag,
+                        affected_rows: result.affected_rows,
+                        columns: result.columns,
+                        rows: vec.push(result.rows, row),
+                    };
+                }
+            } else if msg.tag == tag_command_complete() {
+                let parsed = parse_command_tag(msg.payload);
+                if is_error(parsed) {
+                    done = true;
+                    failure = pipeline_keep_first_failure(failure, error_of(parsed, protocol_error("pipeline command tag decode failed")));
+                } else {
+                    let tag = match parsed { Ok(v) => v, Err(_) => "" };
+                    result = PgResult {
+                        command_tag: tag,
+                        affected_rows: command_tag_affected_rows(tag),
+                        columns: result.columns,
+                        rows: result.rows,
+                    };
+                    results = vec.push(results, result);
+                    result = empty_result();
+                }
+            } else if msg.tag == tag_parameter_status() {
+                let parsed = parse_parameter_status(msg.payload);
+                if is_error(parsed) {
+                    done = true;
+                    failure = pipeline_keep_first_failure(failure, error_of(parsed, protocol_error("pipeline parameter status decode failed")));
+                } else {
+                    let entry = match parsed {
+                        Ok(v) => v,
+                        Err(_) => empty_parameter_status(),
+                    };
+                    next = PgClient {
+                        stream: next.stream,
+                        config: next.config,
+                        backend_pid: next.backend_pid,
+                        backend_key: next.backend_key,
+                        txn_status: next.txn_status,
+                        parameters: vec.push(next.parameters, entry),
+                        type_hints: next.type_hints,
+                        extension_codecs: next.extension_codecs,
+                        closed: next.closed,
+                    };
+                }
+            } else if msg.tag == tag_ready_for_query() {
+                let parsed = parse_ready_status(msg.payload);
+                if is_error(parsed) {
+                    done = true;
+                    failure = pipeline_keep_first_failure(failure, error_of(parsed, protocol_error("pipeline ready status decode failed")));
+                } else {
+                    let txn = match parsed { Ok(v) => v, Err(_) => next.txn_status };
+                    next = PgClient {
+                        stream: next.stream,
+                        config: next.config,
+                        backend_pid: next.backend_pid,
+                        backend_key: next.backend_key,
+                        txn_status: txn,
+                        parameters: next.parameters,
+                        type_hints: next.type_hints,
+                        extension_codecs: next.extension_codecs,
+                        closed: next.closed,
+                    };
+                    done = true;
+                }
+            } else if msg.tag == tag_error_response() {
+                let parsed = parse_server_error(msg.payload);
+                if is_error(parsed) {
+                    done = true;
+                    failure = pipeline_keep_first_failure(failure, error_of(parsed, protocol_error("pipeline server error decode failed")));
+                } else {
+                    failure = pipeline_keep_first_failure(
+                        failure,
+                        Server(match parsed { Ok(v) => v, Err(_) => empty_server_error() }),
+                    );
+                    result = empty_result();
+                }
+            } else if is_query_ignorable_tag(msg.tag) {
+                result = result;
+            } else {
+                done = true;
+                failure = pipeline_keep_first_failure(failure, unexpected_tag_error("pipeline", msg.tag));
+            }
+        }
+    };
+
+    match failure {
+        Some(err) => Err(err),
+        None => Ok(PgBatchQueryOutcome {
+            client: next,
+            results: results,
+        }),
+    }
+}
+
+fn message_wire_bytes(message: PgMessage) -> Int {
+    5 + bytes.byte_len(message.payload)
+}
+
+fn read_query_response_batch_with_hooks(client: PgClient, sql: String, hooks: PgQueryHooks) -> Result[PgObservedBatchQueryOutcome, PgObservedQueryError] effects { net, time } capabilities { net, time } {
+    let mut next = client;
+    let mut observed = hooks;
+    let mut result = empty_result();
+    let mut results = empty_results();
+
+    let mut done = false;
+    let mut failed = false;
+    let mut failure = protocol_error("query failed");
+
+    while !done && !failed {
+        let message_raw = read_message(next.stream, next.config.max_frame_bytes, next.config.io_timeout_ms);
+        if is_error(message_raw) {
+            failed = true;
+            failure = error_of(message_raw, failure);
+        } else {
+            let msg = match message_raw {
+                Ok(v) => v,
+                Err(_) => parse_message_frame(0, bytes.empty()),
+            };
+            observed = invoke_query_bytes_received_hook(observed, sql, message_wire_bytes(msg));
+            if msg.tag == tag_notice_response() {
+                let notice_raw = parse_server_error(msg.payload);
+                if !is_error(notice_raw) {
+                    observed = invoke_query_notice_hook(observed, sql, match notice_raw {
+                        Ok(v) => v,
+                        Err(_) => empty_server_error(),
+                    });
+                } else {
+                    observed = observed;
+                };
+                result = result;
+            } else if msg.tag == tag_row_description() {
+                let parsed = parse_row_description(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let cols = match parsed { Ok(v) => v, Err(_) => empty_columns() };
+                    result = PgResult {
+                        command_tag: "",
+                        affected_rows: 0,
+                        columns: cols,
+                        rows: empty_rows(),
+                    };
+                }
+            } else if msg.tag == tag_data_row() {
+                let parsed = parse_data_row_with_columns(msg.payload, result.columns);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let row = match parsed {
+                        Ok(v) => v,
+                        Err(_) => empty_row(),
+                    };
+                    result = PgResult {
+                        command_tag: result.command_tag,
+                        affected_rows: result.affected_rows,
+                        columns: result.columns,
+                        rows: vec.push(result.rows, row),
+                    };
+                }
+            } else if msg.tag == tag_command_complete() {
+                let parsed = parse_command_tag(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    let tag = match parsed { Ok(v) => v, Err(_) => "" };
+                    result = PgResult {
+                        command_tag: tag,
+                        affected_rows: command_tag_affected_rows(tag),
+                        columns: result.columns,
+                        rows: result.rows,
+                    };
+                    results = vec.push(results, result);
+                    result = empty_result();
+                }
+            } else if msg.tag == tag_parameter_status() {
+                let parsed = parse_parameter_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    next = client_with_parameter_status(
+                        next,
+                        match parsed {
+                            Ok(v) => v,
+                            Err(_) => empty_parameter_status(),
+                        },
+                    );
+                }
+            } else if msg.tag == tag_ready_for_query() {
+                let parsed = parse_ready_status(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    next = client_with_txn_status(
+                        next,
+                        match parsed {
+                            Ok(v) => v,
+                            Err(_) => next.txn_status,
+                        },
+                    );
+                    done = true;
+                }
+            } else if msg.tag == tag_error_response() {
+                let parsed = parse_server_error(msg.payload);
+                if is_error(parsed) {
+                    failed = true;
+                    failure = error_of(parsed, failure);
+                } else {
+                    failed = true;
+                    failure = Server(match parsed { Ok(v) => v, Err(_) => empty_server_error() });
+                }
+            } else if is_query_ignorable_tag(msg.tag) {
+                result = result;
+            } else {
+                failed = true;
+                failure = unexpected_tag_error("query", msg.tag);
+            }
+        }
+    };
+
+    if failed {
+        Err(PgObservedQueryError {
+            error: failure,
+            hooks: observed,
+        })
+    } else {
+        Ok(PgObservedBatchQueryOutcome {
+            client: next,
+            results: results,
+            hooks: observed,
+        })
+    }
+}
+
 fn read_prepare_response(client: PgClient, statement_name: String) -> Result[PgPrepareOutcome, PgError] effects { net, time } capabilities { net, time } {
     let mut next = client;
     let mut statement = empty_prepared_statement(statement_name);
@@ -2828,6 +4679,13 @@ fn map_read_u8_local(raw: Result[UInt8, BufferError]) -> Result[Int, PgError] {
 fn map_read_i32_local(raw: Result[Int32, BufferError]) -> Result[Int, PgError] {
     match raw {
         Ok(value) => Ok(i32_to_int(value)),
+        Err(err) => Err(from_buffer(err)),
+    }
+}
+
+fn map_read_cstring_local(raw: Result[String, BufferError]) -> Result[String, PgError] {
+    match raw {
+        Ok(value) => Ok(value),
         Err(err) => Err(from_buffer(err)),
     }
 }

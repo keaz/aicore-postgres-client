@@ -1,0 +1,222 @@
+module pg.examples.copy_protocol;
+
+import std.bytes;
+import std.io;
+import std.string;
+import std.tls;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(_) => PgClient {
+            stream: byte_stream_from_tcp(0),
+            config: cfg,
+            backend_pid: 0,
+            backend_key: 0,
+            txn_status: 73,
+            parameters: vec.new_vec(),
+            type_hints: empty_type_hints(),
+            extension_codecs: empty_extension_codecs(),
+            closed: true,
+        },
+    }
+}
+
+fn panic_query(err: PgError, client: PgClient) -> PgQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: client,
+        result: empty_result(),
+    }
+}
+
+fn panic_copy_out_start(err: PgError, client: PgClient) -> PgCopyOutStartOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgCopyOutStartOutcome {
+        client: client,
+        copy: PgCopyOut {
+            format: 0,
+            column_formats: vec.new_vec(),
+            done: true,
+        },
+    }
+}
+
+fn panic_copy_out_read(err: PgError, client: PgClient, copy: PgCopyOut) -> PgCopyOutReadOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgCopyOutReadOutcome {
+        client: client,
+        copy: copy,
+        chunk: bytes.empty(),
+        done: true,
+        command_tag: "",
+        affected_rows: 0,
+    }
+}
+
+fn panic_copy_in_start(err: PgError, client: PgClient) -> PgCopyInStartOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgCopyInStartOutcome {
+        client: client,
+        copy: PgCopyIn {
+            format: 0,
+            column_formats: vec.new_vec(),
+            finished: true,
+        },
+    }
+}
+
+fn panic_copy_in_write(err: PgError, client: PgClient, copy: PgCopyIn) -> PgCopyInWriteOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgCopyInWriteOutcome {
+        client: client,
+        copy: copy,
+    }
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_query(client: PgClient, sql: String) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match simple_query(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query(err, client),
+    }
+}
+
+fn must_open_copy_out(client: PgClient, sql: String) -> PgCopyOutStartOutcome effects { io, net, time } capabilities { io, net, time } {
+    match open_copy_out(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_copy_out_start(err, client),
+    }
+}
+
+fn must_read_copy_out(client: PgClient, copy: PgCopyOut) -> PgCopyOutReadOutcome effects { io, net, time } capabilities { io, net, time } {
+    match read_copy_out(client, copy) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_copy_out_read(err, client, copy),
+    }
+}
+
+fn must_open_copy_in(client: PgClient, sql: String) -> PgCopyInStartOutcome effects { io, net, time } capabilities { io, net, time } {
+    match open_copy_in(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_copy_in_start(err, client),
+    }
+}
+
+fn must_write_copy_in(client: PgClient, copy: PgCopyIn, payload: Bytes) -> PgCopyInWriteOutcome effects { io, net, time } capabilities { io, net, time } {
+    match write_copy_in(client, copy, payload) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_copy_in_write(err, client, copy),
+    }
+}
+
+fn must_finish_copy_in(client: PgClient, copy: PgCopyIn) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match finish_copy_in(client, copy) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query(err, client),
+    }
+}
+
+fn must_close(client: PgClient) -> PgClient effects { io, net } capabilities { io, net } {
+    match close(client) {
+        Ok(next) => next,
+        Err(err) => panic_close(err, client),
+    }
+}
+
+fn first_cell_text(result: PgResult) -> String {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    let first: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    match first {
+        Some(text) => text,
+        None => "",
+    }
+}
+
+fn panic_close(err: PgError, client: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    client
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+
+    client = must_query(client, "DROP TABLE IF EXISTS copy_protocol_out").client;
+    client = must_query(client, "CREATE TABLE copy_protocol_out(id INT, name TEXT)").client;
+    client = must_query(client, "INSERT INTO copy_protocol_out(id, name) VALUES (1, 'alice'), (2, 'bob')").client;
+
+    let copy_out = must_open_copy_out(
+        client,
+        "COPY (SELECT id, name FROM copy_protocol_out ORDER BY id) TO STDOUT WITH (FORMAT CSV, HEADER true)"
+    );
+    client = copy_out.client;
+
+    let mut stream = copy_out.copy;
+    let mut done = false;
+    let mut all_bytes = bytes.empty();
+    let mut copied_rows = 0;
+    while !done {
+        let step = must_read_copy_out(client, stream);
+        client = step.client;
+        stream = step.copy;
+        done = step.done;
+        all_bytes = bytes.concat(all_bytes, step.chunk);
+        if step.done {
+            copied_rows = step.affected_rows;
+        } else {
+            copied_rows = copied_rows;
+        };
+    };
+
+    let copy_out_text = bytes.to_string_lossy(all_bytes);
+    println_str("COPY OUT payload:");
+    println_str(copy_out_text);
+    println_str(string.format("COPY OUT rows={0}", vec.vec_of(string.int_to_string(copied_rows))));
+
+    client = must_query(client, "DROP TABLE IF EXISTS copy_protocol_in").client;
+    client = must_query(client, "CREATE TABLE copy_protocol_in(name TEXT, qty INT)").client;
+
+    let copy_in = must_open_copy_in(client, "COPY copy_protocol_in(name, qty) FROM STDIN WITH (FORMAT text)");
+    client = copy_in.client;
+    let wrote = must_write_copy_in(client, copy_in.copy, bytes.from_string("pen\t3\nbook\t5\n"));
+    client = wrote.client;
+    let finished = must_finish_copy_in(client, wrote.copy);
+    client = finished.client;
+
+    let counted = must_query(client, "SELECT count(*)::text FROM copy_protocol_in");
+    client = counted.client;
+    println_str(string.format("COPY IN rows={0}", vec.vec_of(first_cell_text(counted.result))));
+
+    client = must_query(client, "DROP TABLE IF EXISTS copy_protocol_out").client;
+    client = must_query(client, "DROP TABLE IF EXISTS copy_protocol_in").client;
+
+    client = must_close(client);
+    let _closed_ok = client.closed;
+    0
+}

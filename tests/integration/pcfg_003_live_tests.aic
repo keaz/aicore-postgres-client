@@ -1,0 +1,234 @@
+module pg.tests.integration.pcfg_003_live;
+
+import std.io;
+import std.env;
+import std.string;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.test_support;
+import pg.types;
+
+fn tls_ca_path() -> String {
+    "docker/tls/certs/ca.crt"
+}
+
+fn tls_live_enabled_value(raw: String) -> Bool {
+    let normalized = string.to_lower(string.trim(raw));
+    string_equals(normalized, "1")
+        || string_equals(normalized, "true")
+        || string_equals(normalized, "yes")
+}
+
+fn tls_live_enabled() -> Bool effects { env } capabilities { env } {
+    match env.get("AIC_PG_TLS_LIVE") {
+        Ok(raw) => tls_live_enabled_value(raw),
+        Err(_) => false,
+    }
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn sslmode_uri(host: String, sslmode: String, include_ca: Bool) -> String {
+    let base = string.format(
+        "postgresql://aic:aicpass@{0}:55442/aicdb?sslmode={1}&connect_timeout_ms=5000&io_timeout_ms=5000",
+        vec.append(vec.vec_of(host), vec.vec_of(sslmode))
+    );
+    if include_ca {
+        string.format("{0}&sslrootcert={1}", vec.append(vec.vec_of(base), vec.vec_of(tls_ca_path())))
+    } else {
+        base
+    }
+}
+
+fn panic_config(err: PgError, uri: String) -> PgConfig effects { io } capabilities { io } {
+    panic(string.format(
+        "pcfg-003 failed to parse TLS URI '{0}': {1}",
+        vec.append(vec.vec_of(uri), vec.vec_of(message(err)))
+    ));
+    default_config()
+}
+
+fn tls_mode_config(host: String, sslmode: String, include_ca: Bool) -> PgConfig effects { io } capabilities { io } {
+    let uri = sslmode_uri(host, sslmode, include_ca);
+    match parse_uri_conninfo(uri) {
+        Ok(cfg) => cfg,
+        Err(err) => panic_config(err, uri),
+    }
+}
+
+fn panic_client(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    test_support.must_connect_cfg(cfg)
+}
+
+fn must_close(client: PgClient, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match close(client) {
+        Ok(next) => next,
+        Err(err) => panic_client(err, cfg),
+    }
+}
+
+fn empty_row_values() -> Vec[Option[String]] {
+    let values: Vec[Option[String]] = vec.new_vec();
+    values
+}
+
+fn first_cell_text(result: PgResult) -> String {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: empty_row_values() },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    match cell {
+        Some(v) => v,
+        None => "",
+    }
+}
+
+fn assert_tls_active(client: PgClient, cfg: PgConfig, mode: String) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let sql = "SELECT COALESCE((SELECT CASE WHEN ssl THEN 't' ELSE 'f' END FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'f')";
+    let checked = test_support.must_query_cfg(client, sql, cfg);
+    if string_equals(first_cell_text(checked.result), "t") {
+        checked.client
+    } else {
+        panic(string.format("pcfg-003 sslmode={0} expected an active TLS session", vec.vec_of(mode)));
+        checked.client
+    }
+}
+
+fn is_tls_error(err: PgError) -> Bool {
+    match err {
+        Tls(_) => true,
+        _ => false,
+    }
+}
+
+fn is_disable_reject_error(err: PgError) -> Bool {
+    match err {
+        Server(server) => string_equals(server.code, "28000") && string.contains(string.to_lower(server.message), "no encryption"),
+        _ => false,
+    }
+}
+
+fn fail_unexpected_connect_success(client: PgClient, cfg: PgConfig, err_message: String) -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let closed_client = must_close(client, cfg);
+    let _closed_ok = closed_client.closed;
+    panic(err_message);
+}
+
+#[test]
+fn test_live_pcfg_003_sslmode_disable_rejects_when_server_requires_tls() -> () effects { io, env, net, time, rand } capabilities { io, env, net, time, rand } {
+    if tls_live_enabled() {
+        let cfg = tls_mode_config("localhost", "disable", false);
+        match connect(cfg) {
+            Ok(client) => fail_unexpected_connect_success(client, cfg, "pcfg-003 sslmode=disable should fail when server requires TLS"),
+            Err(err) => if is_disable_reject_error(err) {
+                ()
+            } else {
+                panic("pcfg-003 sslmode=disable should fail with no-encryption server reject (SQLSTATE 28000)");
+            },
+        };
+    } else {
+        ()
+    };
+    ()
+}
+
+#[test]
+fn test_live_pcfg_003_sslmode_prefer_connects_and_negotiates_tls() -> () effects { io, env, net, time, rand } capabilities { io, env, net, time, rand } {
+    if tls_live_enabled() {
+        let cfg = tls_mode_config("localhost", "prefer", false);
+        let mut client = test_support.must_connect_cfg(cfg);
+        client = assert_tls_active(client, cfg, "prefer");
+        client = must_close(client, cfg);
+        let _closed_ok = client.closed;
+    } else {
+        ()
+    };
+    ()
+}
+
+#[test]
+fn test_live_pcfg_003_sslmode_require_connects_and_negotiates_tls() -> () effects { io, env, net, time, rand } capabilities { io, env, net, time, rand } {
+    if tls_live_enabled() {
+        let cfg = tls_mode_config("localhost", "require", false);
+        let mut client = test_support.must_connect_cfg(cfg);
+        client = assert_tls_active(client, cfg, "require");
+        client = must_close(client, cfg);
+        let _closed_ok = client.closed;
+    } else {
+        ()
+    };
+    ()
+}
+
+#[test]
+fn test_live_pcfg_003_sslmode_verify_ca_connects_with_valid_ca_bundle() -> () effects { io, env, net, time, rand } capabilities { io, env, net, time, rand } {
+    if tls_live_enabled() {
+        let cfg = tls_mode_config("localhost", "verify-ca", true);
+        let mut client = test_support.must_connect_cfg(cfg);
+        client = assert_tls_active(client, cfg, "verify-ca");
+        client = must_close(client, cfg);
+        let _closed_ok = client.closed;
+    } else {
+        ()
+    };
+    ()
+}
+
+#[test]
+fn test_live_pcfg_003_sslmode_verify_ca_rejects_without_ca_bundle() -> () effects { io, env, net, time, rand } capabilities { io, env, net, time, rand } {
+    if tls_live_enabled() {
+        let cfg = tls_mode_config("localhost", "verify-ca", false);
+        match connect(cfg) {
+            Ok(client) => fail_unexpected_connect_success(client, cfg, "pcfg-003 sslmode=verify-ca should fail without sslrootcert for local CA"),
+            Err(err) => if is_tls_error(err) {
+                ()
+            } else {
+                panic("pcfg-003 sslmode=verify-ca without CA should return a TLS handshake error");
+            },
+        };
+    } else {
+        ()
+    };
+    ()
+}
+
+#[test]
+fn test_live_pcfg_003_sslmode_verify_full_connects_when_hostname_matches_cert() -> () effects { io, env, net, time, rand } capabilities { io, env, net, time, rand } {
+    if tls_live_enabled() {
+        let cfg = tls_mode_config("localhost", "verify-full", true);
+        let mut client = test_support.must_connect_cfg(cfg);
+        client = assert_tls_active(client, cfg, "verify-full");
+        client = must_close(client, cfg);
+        let _closed_ok = client.closed;
+    } else {
+        ()
+    };
+    ()
+}
+
+#[test]
+fn test_live_pcfg_003_sslmode_verify_full_rejects_hostname_mismatch() -> () effects { io, env, net, time, rand } capabilities { io, env, net, time, rand } {
+    if tls_live_enabled() {
+        let cfg = tls_mode_config("127.0.0.1", "verify-full", true);
+        match connect(cfg) {
+            Ok(client) => fail_unexpected_connect_success(client, cfg, "pcfg-003 sslmode=verify-full should fail when host does not match certificate SAN"),
+            Err(err) => if is_tls_error(err) {
+                ()
+            } else {
+                panic("pcfg-003 sslmode=verify-full hostname mismatch should return a TLS handshake error");
+            },
+        };
+    } else {
+        ()
+    };
+    ()
+}

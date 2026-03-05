@@ -1,0 +1,63 @@
+module pg.examples.structured_logging_adapters;
+
+import std.io;
+import std.string;
+import std.vec;
+import pg.client;
+import pg.errors;
+import pg.observability;
+
+fn sample_notice(code: String, message: String) -> PgServerError {
+    PgServerError {
+        severity: "NOTICE",
+        severity_localized: "NOTICE",
+        code: code,
+        message: message,
+        detail: "",
+        hint: "",
+        position: "",
+        internal_position: "",
+        internal_query: "",
+        where_context: "",
+        schema: "",
+        table: "",
+        column: "",
+        datatype: "",
+        constraint: "",
+        file: "",
+        source_line: "",
+        routine: "",
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let sql = "SELECT * FROM users WHERE email = 'alice@example.com' AND id = $1";
+    let mut hooks = register_all_query_hooks(empty_query_hooks());
+    hooks = invoke_query_start_hook(hooks, sql);
+    hooks = invoke_query_bytes_sent_hook(hooks, sql, 64);
+    hooks = invoke_query_bytes_received_hook(hooks, sql, 128);
+    hooks = invoke_query_notice_hook(hooks, sql, sample_notice("01000", "sample notice"));
+    hooks = invoke_query_retry_hint_hook(hooks, sql, DeadlockDetected());
+    hooks = invoke_query_end_hook(hooks, sql, 23, true);
+
+    let batch = structured_log_batch_from_hooks(hooks);
+    println_str(string.format(
+        "structured logs: total_sent={0} total_received={1}",
+        vec.append(
+            vec.vec_of(string.int_to_string(batch.total_bytes_sent)),
+            vec.vec_of(string.int_to_string(batch.total_bytes_received)),
+        ),
+    ));
+
+    let lines = structured_log_batch_to_json_lines(batch);
+    let mut i = 0;
+    while i < lines.len {
+        println_str(match vec.get(lines, i) {
+            Some(v) => v,
+            None => "",
+        });
+        i = i + 1;
+    };
+
+    0
+}

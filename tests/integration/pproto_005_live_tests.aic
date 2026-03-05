@@ -1,0 +1,174 @@
+module pg.tests.integration.pproto_005_live;
+
+import std.io;
+import std.string;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_prepare_cached(err: PgError, fallback_client: PgClient) -> PgPrepareCachedOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgPrepareCachedOutcome {
+        client: fallback_client,
+        cache: prepared_statement_cache_disabled(),
+        statement_name: "",
+        cache_hit: false,
+    }
+}
+
+fn panic_query(err: PgError, fallback: PgClient) -> PgQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: fallback,
+        result: empty_result(),
+    }
+}
+
+fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_prepare_cached_with_param_oids(client: PgClient, cache: PgPreparedStatementCache, sql: String, oids: Vec[Int]) -> PgPrepareCachedOutcome effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match prepare_cached_with_param_oids(client, cache, sql, oids) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_prepare_cached(err, client),
+    }
+}
+
+fn must_query(client: PgClient, sql: String) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match simple_query(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query(err, client),
+    }
+}
+
+fn must_execute_prepared(client: PgClient, statement_name: String, params: Vec[Option[String]]) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute_prepared(client, statement_name, params) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query(err, client),
+    }
+}
+
+fn first_cell_as_int(result: PgResult) -> Int {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    let text: String = match cell {
+        Some(v) => v,
+        None => "0",
+    };
+    match string.parse_int(text) {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn must_close_prepared(client: PgClient, statement_name: String) -> PgClient effects { io, net, time } capabilities { io, net, time } {
+    match close_prepared(client, statement_name) {
+        Ok(next) => next,
+        Err(err) => panic_client(err, client),
+    }
+}
+
+fn must_close(client: PgClient) -> PgClient effects { io, net } capabilities { io, net } {
+    match close(client) {
+        Ok(next) => next,
+        Err(err) => panic_client(err, client),
+    }
+}
+
+#[test]
+fn test_live_pproto_005_prepare_cached_reuses_prepared_statement_without_duplicate_server_entries() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+    let mut cache = prepared_statement_cache_with_size(2);
+    let sql = "SELECT $1::int + 1 AS v";
+    let param_oids = vec.vec_of(pg_oid_int4());
+
+    let first = must_prepare_cached_with_param_oids(client, cache, sql, param_oids);
+    client = first.client;
+    cache = first.cache;
+    if first.cache_hit {
+        panic("pproto-005 first prepare_cached call should be a miss");
+    } else {
+        ()
+    };
+
+    let first_exec = must_execute_prepared(client, first.statement_name, vec.vec_of(Some("41")));
+    client = first_exec.client;
+    if first_cell_as_int(first_exec.result) == 42 {
+        ()
+    } else {
+        panic("pproto-005 cached prepared execution produced unexpected result");
+    };
+
+    let count_sql_first = string.format(
+        "SELECT count(*)::int FROM pg_prepared_statements WHERE name = '{0}'",
+        vec.vec_of(first.statement_name),
+    );
+    let counted_first = must_query(client, count_sql_first);
+    client = counted_first.client;
+    if first_cell_as_int(counted_first.result) == 1 {
+        ()
+    } else {
+        panic("pproto-005 first prepare should register exactly one prepared statement on server");
+    };
+
+    let second = must_prepare_cached_with_param_oids(client, cache, sql, param_oids);
+    client = second.client;
+    cache = second.cache;
+    if second.cache_hit && string_equals(second.statement_name, first.statement_name) {
+        ()
+    } else {
+        panic("pproto-005 second prepare_cached call should be a cache hit with same statement name");
+    };
+
+    let count_sql_second = string.format(
+        "SELECT count(*)::int FROM pg_prepared_statements WHERE name = '{0}'",
+        vec.vec_of(second.statement_name),
+    );
+    let counted_second = must_query(client, count_sql_second);
+    client = counted_second.client;
+    if first_cell_as_int(counted_second.result) == 1 {
+        ()
+    } else {
+        panic("pproto-005 cache hit should avoid duplicate server prepared statements");
+    };
+
+    let _cache_entries_len = cache.entries.len;
+    client = must_close_prepared(client, second.statement_name);
+    client = must_close(client);
+    let _closed_ok = client.closed;
+    ()
+}

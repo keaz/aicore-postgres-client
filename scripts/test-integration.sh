@@ -2,17 +2,33 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-COMPOSE_FILE="$ROOT/docker/postgres.compose.yml"
+MATRIX_SCRIPT="$ROOT/scripts/test-integration-matrix.sh"
+PROFILE="${INTEGRATION_MATRIX_PROFILE:-smoke}"
 
-cleanup() {
-  docker compose -f "$COMPOSE_FILE" down -v >/dev/null 2>&1 || true
-}
-trap cleanup EXIT
-
-docker compose -f "$COMPOSE_FILE" up -d --wait
-
-# Unit tests first to fail fast before live IO tests.
-aic test "$ROOT/tests/unit"
-
-# Live integration tests against Docker PostgreSQL.
-AIC_TEST_NO_REAL_IO=0 AIC_TEST_IO_CAPTURE=0 aic test "$ROOT/tests/integration"
+case "$PROFILE" in
+  smoke)
+    exec "$MATRIX_SCRIPT" \
+      --versions "16" \
+      --auth-modes "scram-sha-256" \
+      --tls-modes "disable" \
+      --failure-modes "none" \
+      "$@"
+    ;;
+  ci-gate)
+    exec "$MATRIX_SCRIPT" \
+      --versions "14,15,16,17" \
+      --auth-modes "scram-sha-256,md5" \
+      --tls-modes "disable,prefer" \
+      --failure-modes "none,restart-before-tests,pause-before-tests" \
+      --scenario "pg14-authscram-sha-256-tlsdisable-finone" \
+      --scenario "pg15-authmd5-tlsdisable-finone" \
+      --scenario "pg16-authscram-sha-256-tlsdisable-firestart-before-tests" \
+      --scenario "pg16-authmd5-tlsdisable-fipause-before-tests" \
+      --fail-on-skip \
+      "$@"
+    ;;
+  *)
+    printf 'unsupported INTEGRATION_MATRIX_PROFILE: %s (supported: smoke, ci-gate)\n' "$PROFILE" >&2
+    exit 2
+    ;;
+esac

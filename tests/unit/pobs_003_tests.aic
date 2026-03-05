@@ -1,0 +1,197 @@
+module pg.tests.unit.pobs_003;
+
+import std.string;
+import std.tls;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn sample_notice(message: String) -> PgServerError {
+    PgServerError {
+        severity: "NOTICE",
+        severity_localized: "NOTICE",
+        code: "00000",
+        message: message,
+        detail: "",
+        hint: "",
+        position: "",
+        internal_position: "",
+        internal_query: "",
+        where_context: "",
+        schema: "",
+        table: "",
+        column: "",
+        datatype: "",
+        constraint: "",
+        file: "",
+        source_line: "",
+        routine: "",
+    }
+}
+
+fn empty_event() -> PgHookEvent {
+    PgHookEvent {
+        kind: QueryStart(),
+        sql: "",
+        latency_ms: 0,
+        success: false,
+        bytes: 0,
+        notice: empty_server_error(),
+        retry_hint: NotRetryable(),
+        retryable: false,
+    }
+}
+
+fn event_at(events: Vec[PgHookEvent], index: Int) -> PgHookEvent {
+    match vec.get(events, index) {
+        Some(v) => v,
+        None => empty_event(),
+    }
+}
+
+fn hook_is_query_start(event: PgHookEvent) -> Bool {
+    match event.kind {
+        QueryStart() => true,
+        _ => false,
+    }
+}
+
+fn hook_is_query_end(event: PgHookEvent) -> Bool {
+    match event.kind {
+        QueryEnd() => true,
+        _ => false,
+    }
+}
+
+fn hook_is_notice(event: PgHookEvent) -> Bool {
+    match event.kind {
+        NoticeObserved() => true,
+        _ => false,
+    }
+}
+
+fn hook_is_bytes_sent(event: PgHookEvent) -> Bool {
+    match event.kind {
+        BytesSent() => true,
+        _ => false,
+    }
+}
+
+fn hook_is_bytes_received(event: PgHookEvent) -> Bool {
+    match event.kind {
+        BytesReceived() => true,
+        _ => false,
+    }
+}
+
+fn hook_is_retry_hint(event: PgHookEvent) -> Bool {
+    match event.kind {
+        RetryHint() => true,
+        _ => false,
+    }
+}
+
+fn stub_client(closed: Bool) -> PgClient {
+    let parameters: Vec[PgParameterStatus] = vec.new_vec();
+    PgClient {
+        stream: byte_stream_from_tcp(0),
+        config: default_config(),
+        backend_pid: 0,
+        backend_key: 0,
+        txn_status: 73,
+        parameters: parameters,
+        type_hints: empty_type_hints(),
+        extension_codecs: empty_extension_codecs(),
+        closed: closed,
+    }
+}
+
+#[test]
+fn test_pobs_003_registration_api_is_pluggable_and_backwards_safe() -> () {
+    let hooks = register_all_query_hooks(empty_query_hooks());
+    assert(hooks.query_start);
+    assert(hooks.query_end);
+    assert(hooks.notice);
+    assert(hooks.bytes_sent);
+    assert(hooks.bytes_received);
+    assert(hooks.retry_hint);
+    assert(hooks.events.len == 0);
+    assert(hooks.total_bytes_sent == 0);
+    assert(hooks.total_bytes_received == 0);
+}
+
+#[test]
+fn test_pobs_003_invoke_hooks_emit_deterministic_event_order() -> () {
+    let mut hooks = register_all_query_hooks(empty_query_hooks());
+
+    hooks = invoke_query_start_hook(hooks, "SELECT 1");
+    hooks = invoke_query_bytes_sent_hook(hooks, "SELECT 1", 9);
+    hooks = invoke_query_bytes_received_hook(hooks, "SELECT 1", 14);
+    hooks = invoke_query_notice_hook(hooks, "SELECT 1", sample_notice("demo notice"));
+    hooks = invoke_query_retry_hint_hook(hooks, "SELECT 1", DeadlockDetected());
+    hooks = invoke_query_end_hook(hooks, "SELECT 1", 27, true);
+
+    let e0 = event_at(hooks.events, 0);
+    let e1 = event_at(hooks.events, 1);
+    let e2 = event_at(hooks.events, 2);
+    let e3 = event_at(hooks.events, 3);
+    let e4 = event_at(hooks.events, 4);
+    let e5 = event_at(hooks.events, 5);
+
+    assert(hooks.events.len == 6);
+    assert(hooks.total_bytes_sent == 9);
+    assert(hooks.total_bytes_received == 14);
+
+    assert(hook_is_query_start(e0) && string_equals(e0.sql, "SELECT 1"));
+    assert(hook_is_bytes_sent(e1) && e1.bytes == 9);
+    assert(hook_is_bytes_received(e2) && e2.bytes == 14);
+    assert(hook_is_notice(e3) && string_equals(e3.notice.message, "demo notice"));
+    assert(
+        hook_is_retry_hint(e4)
+            && match e4.retry_hint {
+                DeadlockDetected() => true,
+                _ => false,
+            }
+            && e4.retryable
+    );
+    assert(hook_is_query_end(e5) && e5.success && e5.latency_ms == 27);
+}
+
+#[test]
+fn test_pobs_003_simple_query_with_hooks_closed_client_emits_start_retry_end() -> () effects { io, net, time } capabilities { io, net, time } {
+    let mut hooks = empty_query_hooks();
+    hooks = register_query_lifecycle_hooks(hooks);
+    hooks = register_query_retry_hint_hook(hooks);
+
+    let observed = simple_query_with_hooks(stub_client(true), "SELECT 1", hooks);
+    let e0 = event_at(observed.hooks.events, 0);
+    let e1 = event_at(observed.hooks.events, 1);
+    let e2 = event_at(observed.hooks.events, 2);
+
+    let closed_ok = match observed.outcome {
+        Ok(_) => false,
+        Err(err) => match err {
+            Closed() => true,
+            _ => false,
+        },
+    };
+
+    assert(closed_ok);
+    assert(observed.hooks.events.len == 3);
+    assert(hook_is_query_start(e0));
+    assert(
+        hook_is_retry_hint(e1)
+            && match e1.retry_hint {
+                NotRetryable() => true,
+                _ => false,
+            }
+            && !e1.retryable
+    );
+    assert(hook_is_query_end(e2) && !e2.success && e2.latency_ms >= 0);
+}

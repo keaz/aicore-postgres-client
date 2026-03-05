@@ -88,6 +88,13 @@ fn must_prepare_with_param_hints(client: PgClient, statement_name: String, sql: 
     }
 }
 
+fn must_prepare_with_params(client: PgClient, statement_name: String, sql: String, params: Vec[PgParam]) -> PgPrepareOutcome effects { io, net, time } capabilities { io, net, time } {
+    match prepare_with_params(client, statement_name, sql, params) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_prepare_error(err, client, statement_name),
+    }
+}
+
 fn must_execute_prepared(client: PgClient, statement_name: String, params: Vec[Option[String]]) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
     match execute_prepared(client, statement_name, params) {
         Ok(outcome) => outcome,

@@ -1,0 +1,148 @@
+module pg.tests.unit.pctrl_003;
+
+import std.buffer;
+import std.bytes;
+import std.string;
+import std.tls;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn is_closed_result[T](raw: Result[T, PgError]) -> Bool {
+    match raw {
+        Ok(_) => false,
+        Err(err) => match err {
+            Closed() => true,
+            _ => false,
+        },
+    }
+}
+
+fn is_config_message_result[T](raw: Result[T, PgError], expected: String) -> Bool {
+    match raw {
+        Ok(_) => false,
+        Err(err) => match err {
+            Config(text) => string_equals(text, expected),
+            _ => false,
+        },
+    }
+}
+
+fn is_err_result[T](raw: Result[T, PgError]) -> Bool {
+    match raw {
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+fn i32_from_int(value: Int) -> Int32 {
+    if value < 0 {
+        let mut out: Int32 = 0i32;
+        let mut remaining = 0 - value;
+        while remaining > 0 {
+            out = out - 1i32;
+            remaining = remaining - 1;
+        };
+        out
+    } else {
+        let mut out: Int32 = 0i32;
+        let mut remaining = value;
+        while remaining > 0 {
+            out = out + 1i32;
+            remaining = remaining - 1;
+        };
+        out
+    }
+}
+
+fn write_i32_ignored(buf: ByteBuffer, value: Int) -> () {
+    match buf_write_i32_be(buf, i32_from_int(value)) {
+        Ok(_) => (),
+        Err(_) => (),
+    }
+}
+
+fn write_cstring_ignored(buf: ByteBuffer, value: String) -> () {
+    match buf_write_cstring(buf, value) {
+        Ok(_) => (),
+        Err(_) => (),
+    }
+}
+
+fn build_notification_payload(backend_pid: Int, channel: String, payload: String) -> Bytes {
+    let size = 4 + bytes.byte_len(bytes.from_string(channel)) + 1 + bytes.byte_len(bytes.from_string(payload)) + 1;
+    let buf = new_buffer(size);
+    write_i32_ignored(buf, backend_pid);
+    write_cstring_ignored(buf, channel);
+    write_cstring_ignored(buf, payload);
+    buffer_to_bytes(buf)
+}
+
+fn stub_client(closed: Bool) -> PgClient {
+    let parameters: Vec[PgParameterStatus] = vec.new_vec();
+    PgClient {
+        stream: byte_stream_from_tcp(0),
+        config: default_config(),
+        backend_pid: 123,
+        backend_key: 456,
+        txn_status: 73,
+        parameters: parameters,
+        type_hints: empty_type_hints(),
+        extension_codecs: empty_extension_codecs(),
+        closed: closed,
+    }
+}
+
+#[test]
+fn test_pctrl_003_parse_notification_response_decodes_backend_channel_and_payload() -> () {
+    let raw = parse_notification_response(build_notification_payload(4242, "pctrl_003_channel", "hello-world"));
+    assert(match raw {
+        Ok(note) =>
+            note.backend_pid == 4242
+            && string_equals(note.channel, "pctrl_003_channel")
+            && string_equals(note.payload, "hello-world"),
+        Err(_) => false,
+    });
+}
+
+#[test]
+fn test_pctrl_003_parse_notification_response_rejects_truncated_payload() -> () {
+    let raw = parse_notification_response(bytes.from_string("abc"));
+    assert(is_err_result(raw));
+}
+
+#[test]
+fn test_pctrl_003_subscribe_rejects_closed_client() -> () effects { io, net, time } capabilities { io, net, time } {
+    let raw = subscribe(stub_client(true), "pctrl_003_channel");
+    assert(is_closed_result(raw));
+}
+
+#[test]
+fn test_pctrl_003_unsubscribe_rejects_closed_client() -> () effects { io, net, time } capabilities { io, net, time } {
+    let raw = unsubscribe(stub_client(true), "pctrl_003_channel");
+    assert(is_closed_result(raw));
+}
+
+#[test]
+fn test_pctrl_003_poll_notification_rejects_closed_client() -> () effects { io, net, time } capabilities { io, net, time } {
+    let raw = poll_notification(stub_client(true));
+    assert(is_closed_result(raw));
+}
+
+#[test]
+fn test_pctrl_003_subscribe_rejects_invalid_channel() -> () effects { io, net, time } capabilities { io, net, time } {
+    let raw = subscribe(stub_client(false), "bad channel");
+    assert(is_config_message_result(raw, "invalid notification channel: use letters, digits, underscore, max 63 chars, no leading digit"));
+}
+
+#[test]
+fn test_pctrl_003_unsubscribe_rejects_invalid_channel() -> () effects { io, net, time } capabilities { io, net, time } {
+    let raw = unsubscribe(stub_client(false), "bad channel");
+    assert(is_config_message_result(raw, "invalid notification channel: use letters, digits, underscore, max 63 chars, no leading digit"));
+}

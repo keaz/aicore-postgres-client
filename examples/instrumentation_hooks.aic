@@ -1,0 +1,115 @@
+module pg.examples.instrumentation_hooks;
+
+import std.io;
+import std.string;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn panic_connect_error(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_client_error(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect_error(err, cfg),
+    }
+}
+
+fn must_client(raw: Result[PgClient, PgError], fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    match raw {
+        Ok(client) => client,
+        Err(err) => panic_client_error(err, fallback),
+    }
+}
+
+fn hook_kind_name(kind: PgHookEventKind) -> String {
+    match kind {
+        QueryStart() => "query_start",
+        QueryEnd() => "query_end",
+        NoticeObserved() => "notice_observed",
+        BytesSent() => "bytes_sent",
+        BytesReceived() => "bytes_received",
+        RetryHint() => "retry_hint",
+    }
+}
+
+fn print_hook_event(event: PgHookEvent) -> () effects { io } capabilities { io } {
+    let mut line = string.format(
+        "event={0} sql={1}",
+        vec.append(vec.vec_of(hook_kind_name(event.kind)), vec.vec_of(event.sql)),
+    );
+    if event.bytes > 0 {
+        line = string.format(
+            "{0} bytes={1}",
+            vec.append(vec.vec_of(line), vec.vec_of(string.int_to_string(event.bytes))),
+        );
+    } else {
+        line = line;
+    };
+    if event.latency_ms > 0 {
+        line = string.format(
+            "{0} latency_ms={1}",
+            vec.append(vec.vec_of(line), vec.vec_of(string.int_to_string(event.latency_ms))),
+        );
+    } else {
+        line = line;
+    };
+    println_str(line);
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg0 = default_config();
+    let cfg1 = set_host_port(cfg0, "127.0.0.1", 55432);
+    let cfg = with_auth(cfg1, "aic", "aicpass", "aicdb");
+    let mut client = must_connect(cfg);
+
+    let hooks = register_all_query_hooks(empty_query_hooks());
+    let observed = simple_query_with_hooks(client, "SELECT 1", hooks);
+    let captured = observed.hooks;
+
+    println_str(string.format(
+        "bytes_sent={0}",
+        vec.vec_of(string.int_to_string(captured.total_bytes_sent)),
+    ));
+    println_str(string.format(
+        "bytes_received={0}",
+        vec.vec_of(string.int_to_string(captured.total_bytes_received)),
+    ));
+
+    let mut i = 0;
+    while i < captured.events.len {
+        print_hook_event(match vec.get(captured.events, i) {
+            Some(v) => v,
+            None => PgHookEvent {
+                kind: QueryStart(),
+                sql: "",
+                latency_ms: 0,
+                success: false,
+                bytes: 0,
+                notice: empty_server_error(),
+                retry_hint: NotRetryable(),
+                retryable: false,
+            },
+        });
+        i = i + 1;
+    };
+
+    client = match observed.outcome {
+        Ok(outcome) => outcome.client,
+        Err(err) => panic_client_error(err, client),
+    };
+
+    client = must_client(close(client), client);
+    let _closed = client.closed;
+    0
+}

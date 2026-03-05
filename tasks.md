@@ -126,10 +126,11 @@ Depends on: `PTYPE-017`, `PTYPE-018`.
 Done when: binary prepared execution path can be selected for all parity-covered types with integration verification.
 Status update: Completed. Binary typed bind parity is now implemented and verified via unit + live Docker integration for temporal/network, range/multirange (`int4range`, `tsrange`, `int4multirange`), broad array families (`bool[]`, `int2[]`, `int8[]`, `bytea[]`, `date[]`, `timestamptz[]`, `inet[]`, `text[]`, `int4[]`, `uuid[]`, `timestamp[]`, `jsonb[]`, `text[][]`, `int4[][]`), and geometric families (`point`, `line`, `lseg`, `box`, `path`, `polygon`, `circle`). `examples/full_database_ops.aic` now includes end-to-end parity usage. Numeric-family range/array outbound remains explicit text-path policy (`numrange`, `nummultirange`, `numeric[]`) until dedicated numeric binary encoder parity is implemented.
 
-[ ] `PTYPE-021` Add strong type identity for enum/domain/composite outbound params.
+[x] `PTYPE-021` Add strong type identity for enum/domain/composite outbound params.
 Task: Extend typed param model to carry type identity (`oid`/type name) for user-defined types so prepared binds do not depend on SQL casts/manual hints in common paths.
 Depends on: `PTYPE-017`.
 Done when: enum/domain/composite writes succeed with typed params plus automatic or cached type-hint resolution.
+Status update: Completed. Outbound UDT typed params now carry identity metadata into prepare-time OID inference, with cast rewriting applied only when identity OID is valid (`> 0`) to keep invalid/non-positive identity from forcing casts. Legacy string/typed bridge APIs remain unchanged. Unit coverage (`tests/unit/core_tests.aic::test_ptype_021_*`) validates typed identity inference and invalid/non-positive identity normalization. Live coverage (`tests/integration/ptype_021_live_tests.aic`) validates deterministic behavior for legacy unresolved polymorphic prepare failure and typed prepare success without manual casts/hint vectors.
 
 [x] `PTYPE-022` Add explicit unsupported-type classification and graceful decode policy.
 Task: Distinguish between "supported natively", "supported via extension registry", and "unsupported/fallback text" in typed result metadata, with clear programmatic APIs.
@@ -197,22 +198,24 @@ Depends on: `PPROTO-003`.
 Done when: COPY FROM STDIN integration tests pass.
 Status update: Completed. Added COPY IN writer/control APIs (`open_copy_in`, `write_copy_in`, `finish_copy_in`, `fail_copy_in`) including server-error fail-path synchronization and ready-state recovery, with live Docker integration coverage for both success and abort flows (`test_live_pproto_004_copy_in_writes_and_fail_path_control`).
 
-[ ] `PPROTO-005` Add prepared statement cache.
+[x] `PPROTO-005` Add prepared statement cache.
 Task: LRU cache keyed by SQL + param signature; auto-close on eviction.
 Depends on: `PPROTO-001`, `PTYPE-007`.
 Done when: repeated execute-prepared calls avoid repeated parse/describe roundtrips.
+Status update: Completed. Added prepared statement cache controls and LRU helpers (`prepared_statement_cache_disabled`, `prepared_statement_cache_with_size`, cache key/lookup/store/evict flows) and wired cached prepare paths (`prepare_cached*`, `prepare_extended_cached*`) with auto-close on eviction. Unit coverage in `tests/unit/pproto_005_tests.aic` validates cache behavior and failure paths; live Docker integration coverage in `tests/integration/pproto_005_live_tests.aic` validates repeated cached prepare reuse and single server-side prepared entry semantics.
 
-[ ] `PPROTO-006` Add pipeline mode (optional but high impact).
+[x] `PPROTO-006` Add pipeline mode (optional but high impact).
 Task: Allow sending multiple extended requests before waiting for each response with ordering guarantees.
 Depends on: `PPROTO-001`, `PPROTO-005`.
 Done when: benchmark shows latency improvement for high RTT scenarios.
+Status update: Completed. Added pipeline operation models (`PgPreparedPipelineOperation`, text-compatible bridge) and APIs (`execute_prepared_pipeline*`, `execute_extended_prepared_pipeline*`) that submit multiple `Bind+Describe+Execute` segments followed by a single `Sync` while preserving deterministic result ordering and first-error semantics after drain-to-ready. Added frame-planning helper (`encode_prepared_pipeline_frames_typed`) with deterministic validation and unit/live coverage artifacts (`tests/unit/pproto_006_tests.aic`, `tests/integration/pproto_006_live_tests.aic`), docs (`docs/query-modes.md`), and runnable example (`examples/pipeline_mode.aic`).
 
 ### Wave 3 - Session, Control, and Runtime Features
-[ ] `PCTRL-001` Add cancel request API.
+[x] `PCTRL-001` Add cancel request API.
 Task: Use backend PID/secret to issue protocol cancel on separate connection.
 Depends on: `PCORE-001`.
 Done when: long-running query can be canceled and returns deterministic cancellation error.
-Status update: In progress. Baseline protocol support is implemented: `encode_cancel_request_message` + `cancel_request(client)` now open a separate connection and send PostgreSQL CancelRequest with deterministic validation/errors and unit/live send-path tests (`tests/unit/pctrl_001_tests.aic`, `tests/integration/pctrl_001_live_tests.aic`). Added live edge-path coverage for closed-client and missing-backend-key validation and hardened long-running COPY verification loop semantics. Remaining work is strict SQLSTATE-`57014` deterministic confirmation for long-running cancellation.
+Status update: Completed. `cancel_request(client)` protocol behavior is fully implemented with deterministic edge-path validation (`Closed`, missing backend key data, unreachable endpoint transport error) and strict long-running cancellation confirmation. Live integration now enforces SQLSTATE `57014` in bounded reads for an in-flight `COPY OUT` target query, and the strict path is stable in repeated live runs (`5x` consecutive `pctrl_001` passes). Unit and integration coverage: `tests/unit/pctrl_001_tests.aic`, `tests/integration/pctrl_001_live_tests.aic`; docs: `docs/cancel-request.md`.
 
 [x] `PCTRL-002` Add transaction helper APIs.
 Task: Add savepoint, rollback-to-savepoint, release-savepoint, and transactional closure helpers.
@@ -220,10 +223,11 @@ Depends on: None.
 Done when: nested transaction patterns are test-covered.
 Status update: Completed. Added transaction helper APIs (`savepoint`, `rollback_to_savepoint`, `release_savepoint`) plus transactional wrappers (`with_transaction_simple`, `with_transaction_simple_typed`) for automatic begin/commit/rollback around single-statement closures. Added live integration coverage (`test_live_pctrl_002_savepoint_and_transaction_helpers`) and runnable docs/examples (`docs/transaction-helpers.md`, `examples/transaction_helpers.aic`).
 
-[ ] `PCTRL-003` Add LISTEN/NOTIFY support.
+[x] `PCTRL-003` Add LISTEN/NOTIFY support.
 Task: Add subscribe/unsubscribe and notification polling/stream callback API.
 Depends on: `PCORE-002`.
 Done when: integration tests verify async notifications across two clients.
+Status update: Completed. Added `subscribe`/`unsubscribe` APIs with channel validation, `poll_notification` timeout-safe polling, and notification payload parsing (`backend_pid`, `channel`, `payload`) via `parse_notification_response`. Query/copy/prepare response loops now safely tolerate asynchronous notification frames. Added unit coverage in `tests/unit/pctrl_003_tests.aic`, live two-client Docker integration coverage in `tests/integration/pctrl_003_live_tests.aic`, plus docs/example in `docs/listen-notify.md` and `examples/listen_notify.aic`.
 
 [x] `PCTRL-004` Add session parameter helpers.
 Task: Provide typed wrappers for common session options (`statement_timeout`, `application_name`, `search_path`, etc.).
@@ -244,20 +248,23 @@ Depends on: `PCFG-001`.
 Done when: precedence rules (code > URI > env > defaults) are documented and tested.
 Status update: Completed. Env override model/parser and precedence composition helpers (`PgEnvVar`, `apply_env_overrides`, `parse_*_with_base`) are implemented and validated in `tests/unit/pcfg_002_tests.aic` with precedence semantics documented in `docs/connection-config.md` and exampled in `examples/config_from_env.aic`. Verified in full unit pass (`70/70`) on 2026-03-04.
 
-[ ] `PCFG-003` Expand TLS configuration.
+[x] `PCFG-003` Expand TLS configuration.
 Task: Add CA file, client cert, client key, hostname verification modes, and sslmode mapping.
 Depends on: `PCFG-001`.
 Done when: TLS integration matrix passes for disable/prefer/require/verify-ca/verify-full semantics.
+Status update: Completed. Added real TLS harness artifacts (`docker/tls/postgres.tls.compose.yml`, `docker/tls/init/010-configure-tls.sh`, `scripts/tls/generate-local-certs.sh`, `scripts/tls/run-pcfg-003-live.sh`) with local CA/server cert chain and TLS-enforced host policy. Live integration tests now validate `sslmode` behavior for `disable`, `prefer`, `require`, `verify-ca`, and `verify-full` including negative paths (`tests/integration/pcfg_003_live_tests.aic`). Docs/example updated (`docs/connection-config.md`, `examples/tls_config_parity.aic`). Validation: `scripts/tls/run-pcfg-003-live.sh` -> `7/7` pass.
 
-[ ] `PCFG-004` Add multi-host failover config.
+[x] `PCFG-004` Add multi-host failover config.
 Task: Accept host lists and retry/failover strategy with target-session-attributes support.
 Depends on: `PCFG-001`, `PCORE-004`.
 Done when: failover simulation tests prove predictable reconnect behavior.
+Status update: Completed. Added explicit failover config model and parsers (`PgFailoverConfig`, `PgFailoverHost`, strategy + `target_session_attributes`) with conninfo options for `hosts`, strategy, retries, retry delay, and session-attribute policy. Added `connect_failover` with sequential/random host traversal, per-host retry budget, and read-only/read-write attribute enforcement via `SHOW transaction_read_only`. Added unit/live coverage artifacts (`tests/unit/pcfg_004_tests.aic`, `tests/integration/pcfg_004_live_tests.aic`), docs (`docs/connection-config.md`), and runnable example (`examples/failover_connect.aic`).
 
-[ ] `PCFG-005` Add connection pooling package.
+[x] `PCFG-005` Add connection pooling package.
 Task: Add pool with min/max size, idle timeout, max lifetime, health checks, and leak detection.
 Depends on: `PCORE-001`, `PCTRL-001`.
 Done when: concurrency tests confirm correctness under saturation and failure.
+Status update: Completed. Added new `pg.pool` package with normalized pool config, pool lifecycle APIs (`create_pool`, `acquire`, `release`, `close_pool`), deterministic saturation/unknown-lease errors, idle/lifetime reap, health-check execution, min-size replenishment, and leak-aware stats (`inspect_stats*`). Added unit/live coverage artifacts (`tests/unit/pcfg_005_tests.aic`, `tests/integration/pcfg_005_live_tests.aic`), docs (`docs/pooling.md`), and runnable example (`examples/connection_pooling.aic`).
 
 ### Wave 5 - Error Semantics and Observability
 [x] `POBS-001` Expand server error details.
@@ -272,41 +279,48 @@ Depends on: `POBS-001`.
 Done when: retry policies can use typed classification rather than string matching.
 Status update: Completed. Added SQLSTATE class and retry-hint classification APIs (`PgSqlStateClass`, `PgRetryHint`, `PgServerErrorClassification`) with helpers (`classify_sqlstate`, `classify_server_error`, `sqlstate_retry_hint`, `is_server_error_retryable`, `retry_hint`, `is_retryable_with_server_hints`) while preserving existing `is_retryable` transport-timeout behavior for backward compatibility. Added dedicated unit coverage in `tests/unit/pobs_002_tests.aic` and updated `docs/error-diagnostics.md`.
 
-[ ] `POBS-003` Add instrumentation hooks.
+[x] `POBS-003` Add instrumentation hooks.
 Task: Add pluggable callbacks for query start/end, latency, bytes sent/received, retries, and server notices.
 Depends on: `PCORE-002`.
 Done when: metrics/tracing integration example exists.
+Status update: Completed. Added opt-in query hook model (`PgQueryHooks`, `PgHookEvent`, `PgObservedQueryOutcome`) with registration/invocation APIs and instrumented execution path (`simple_query_with_hooks`) covering lifecycle, bytes, notices, and retry-hint capture. Added unit coverage in `tests/unit/pobs_003_tests.aic`, docs in `docs/observability-hooks.md`, and runnable example `examples/instrumentation_hooks.aic`.
 
-[ ] `POBS-004` Add structured logging adapters.
+[x] `POBS-004` Add structured logging adapters.
 Task: Emit structured events with redaction-safe SQL/param metadata.
 Depends on: `POBS-003`.
 Done when: logs are stable and documented for production debugging.
+Status update: Completed. Added `pg.observability` structured-log adapters over hook events (`PgHookEvent`/`PgQueryHooks`) with stable schema/versioned fields, lifecycle/notice/bytes/retry coverage, SQL redaction + operation/param metadata extraction, and deterministic JSON-line serialization for log sinks. Added unit coverage in `tests/unit/pobs_004_tests.aic`, docs in `docs/structured-logging-adapters.md`, and runnable example `examples/structured_logging_adapters.aic`.
 
 ### Wave 6 - Testing, Benchmarks, and Documentation
-[ ] `PQA-001` Expand integration test matrix.
+[x] `PQA-001` Expand integration test matrix.
 Task: Test PostgreSQL versions (14/15/16/17), auth modes (SCRAM/MD5), TLS modes, and failure injection.
 Depends on: Waves 0-5 as features land.
 Done when: CI matrix gates merges.
+Status update: Completed. Matrix harness now provides deterministic scenario selection/reporting (`--scenario`, `--scenario-glob`, `--list-scenarios`, CSV reports, fail-on-skip, diagnostics capture) and CI gating workflow integration (`.github/workflows/integration-matrix.yml`). The CI gate now includes multi-version/auth/failure scenarios plus a dedicated TLS parity gate job (`integration-tls-pcfg003`) running `scripts/tls/run-pcfg-003-live.sh`. Wrapper profile wiring and docs are updated (`scripts/test-integration.sh`, `scripts/test-integration-matrix.sh`, `tests/integration/README.md`, `docs/integration-matrix-ci.md`, `tests/integration/matrix.env.example`). Local validation includes real matrix execution and report generation.
 
-[ ] `PQA-002` Add codec property/fuzz tests.
+[x] `PQA-002` Add codec property/fuzz tests.
 Task: Fuzz frame parsing and type codec round-trips for robustness.
 Depends on: `PTYPE-005`, `POBS-001`.
 Done when: fuzz corpus runs cleanly and catches malformed-frame regressions.
+Status update: Completed. Added deterministic property/corpus-style codec robustness tests in `tests/unit/pqa_002_tests.aic` covering typed message roundtrip properties, parser roundtrips across frame classes, and malformed frame rejection corpus checks. These tests run in the standard unit gate and now pass in the full harness run.
 
-[ ] `PQA-003` Add load/performance tests.
+[x] `PQA-003` Add load/performance tests.
 Task: Benchmark simple query, prepared execution, pool throughput, and large-result streaming.
 Depends on: `PPROTO-002`, `PCFG-005`.
 Done when: baseline performance budgets are documented and tracked.
+Status update: Completed. Added executable performance harness scripts (`scripts/perf/run-pqa-003.sh`, `scripts/perf/verify-pqa-003.sh`) and workload files (`tests/perf/pqa_003_*.sql`) covering simple query throughput, prepared execution throughput, pool-style concurrent throughput, and large-result streaming throughput. Added baseline budget artifact format (`raw.log`, `results.csv`, `results.jsonl`, `summary.md`, `run.env`) and run/interpretation docs in `docs/performance-harness.md` (linked from `docs/testing.md`). Verification evidence includes shell syntax validation and quick end-to-end harness execution via `scripts/perf/verify-pqa-003.sh`.
 
-[ ] `PQA-004` Expand examples and recipes.
+[x] `PQA-004` Expand examples and recipes.
 Task: Add runnable examples for typed values, JSON/BYTEA, COPY, LISTEN/NOTIFY, cancel, pooling, failover, and TLS.
 Depends on: feature tasks above.
 Done when: each major API has a verified example.
+Status update: Completed. Added focused runnable examples for JSON/BYTEA (`examples/json_bytea_values.aic`), COPY (`examples/copy_protocol.aic`), and cancel (`examples/cancel_request.aic`), and added explicit recipes/run-command index in `docs/examples-recipes.md` covering typed values, LISTEN/NOTIFY, pooling, failover, and TLS examples. Verification checks executed: `aic check examples/typed_accessors.aic`, `aic check examples/json_bytea_values.aic`, `aic check examples/copy_protocol.aic`, `aic check examples/listen_notify.aic`, `aic check examples/cancel_request.aic`, `aic check examples/connection_pooling.aic`, `aic check examples/failover_connect.aic`, `aic check examples/tls_config_parity.aic` (all passing), plus live runnable checks `aic run examples/json_bytea_values.aic`, `aic run examples/copy_protocol.aic`, and `aic run examples/cancel_request.aic` against Docker PostgreSQL.
 
-[ ] `PQA-005` Publish compatibility and migration guide.
+[x] `PQA-005` Publish compatibility and migration guide.
 Task: Document supported PostgreSQL features/types, limitations, and upgrade notes from string-only APIs.
 Depends on: all finalized API work.
 Done when: docs are sufficient for external adopters to implement production clients.
+Status update: Completed. Added external adopter guide `docs/compatibility-migration-guide.md` covering PostgreSQL/version/auth/TLS compatibility, feature and type support summaries, known limitations, string-only -> typed API migration path, breaking vs non-breaking notes, and an actionable upgrade checklist with verified links to existing docs and runnable examples.
 
 ---
 

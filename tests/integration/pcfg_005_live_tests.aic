@@ -1,0 +1,215 @@
+module pg.tests.integration.pcfg_005_live;
+
+import std.io;
+import std.string;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.pool;
+import pg.test_support;
+import pg.types;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn first_cell_text(result: PgResult) -> String {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    match cell {
+        Some(v) => v,
+        None => "",
+    }
+}
+
+fn panic_pool(err: PgError) -> PgPool effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    PgPool {
+        db_config: db_config(),
+        pool_config: default_pool_config(),
+        idle_clients: vec.new_vec(),
+        active_leases: vec.new_vec(),
+        next_lease_id: 1,
+        closed: true,
+        last_tick_ms: 0,
+    }
+}
+
+fn panic_acquire(err: PgError) -> PgPoolAcquireOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    PgPoolAcquireOutcome {
+        pool: panic_pool(err),
+        lease: PgPooledClient {
+            lease_id: 0,
+            client: test_support.must_connect_cfg(db_config()),
+            created_at_ms: 0,
+            acquired_at_ms: 0,
+        },
+    }
+}
+
+fn panic_release(err: PgError) -> PgPoolReleaseOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    PgPoolReleaseOutcome {
+        pool: panic_pool(err),
+        returned_to_idle: false,
+        dropped_unhealthy: false,
+        dropped_expired: false,
+    }
+}
+
+fn panic_query(err: PgError) -> PgQueryOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: test_support.must_connect_cfg(db_config()),
+        result: empty_result(),
+    }
+}
+
+fn must_pool(raw: Result[PgPool, PgError]) -> PgPool effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match raw {
+        Ok(v) => v,
+        Err(err) => panic_pool(err),
+    }
+}
+
+fn must_acquire(raw: Result[PgPoolAcquireOutcome, PgError]) -> PgPoolAcquireOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match raw {
+        Ok(v) => v,
+        Err(err) => panic_acquire(err),
+    }
+}
+
+fn must_release(raw: Result[PgPoolReleaseOutcome, PgError]) -> PgPoolReleaseOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match raw {
+        Ok(v) => v,
+        Err(err) => panic_release(err),
+    }
+}
+
+fn must_query(raw: Result[PgQueryOutcome, PgError]) -> PgQueryOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match raw {
+        Ok(v) => v,
+        Err(err) => panic_query(err),
+    }
+}
+
+fn release_with_client(lease: PgPooledClient, client: PgClient) -> PgPooledClient {
+    PgPooledClient {
+        lease_id: lease.lease_id,
+        client: client,
+        created_at_ms: lease.created_at_ms,
+        acquired_at_ms: lease.acquired_at_ms,
+    }
+}
+
+fn fallback_close_outcome(pool: PgPool, err: PgError) -> PgPoolCloseOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgPoolCloseOutcome {
+        pool: pool,
+        closed_idle_clients: 0,
+        active_leases: 0,
+    }
+}
+
+fn close_pool_or_panic(pool: PgPool) -> PgPoolCloseOutcome effects { io, net } capabilities { io, net } {
+    match close_pool(pool) {
+        Ok(v) => v,
+        Err(err) => fallback_close_outcome(pool, err),
+    }
+}
+
+fn fail_unexpected_saturation_success(extra: PgPoolAcquireOutcome) -> () effects { io, net } capabilities { io, net } {
+    let close_out = close_pool_or_panic(extra.pool);
+    let _active = close_out.active_leases;
+    panic("pcfg-005 second acquire should fail when max_size=1 and first lease is active");
+}
+
+#[test]
+fn test_live_pcfg_005_pool_create_acquire_release_and_close() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let pool_cfg = PgPoolConfig {
+        min_size: 1,
+        max_size: 2,
+        idle_timeout_ms: 30000,
+        max_lifetime_ms: 300000,
+        health_check_sql: "SELECT 1",
+        leak_detection_threshold_ms: 60000,
+    };
+    let pool = must_pool(create_pool(cfg, pool_cfg));
+    let initial_stats = inspect_stats(pool);
+    assert(initial_stats.idle_size >= 1);
+
+    let acquired = must_acquire(acquire(pool));
+    let query = must_query(simple_query(acquired.lease.client, "SELECT 1"));
+    assert(string_equals(first_cell_text(query.result), "1"));
+
+    let released = must_release(release(acquired.pool, release_with_client(acquired.lease, query.client)));
+    assert(released.returned_to_idle);
+
+    let closed = close_pool_or_panic(released.pool);
+    assert(closed.active_leases == 0);
+}
+
+#[test]
+fn test_live_pcfg_005_pool_saturation_returns_deterministic_error() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let pool_cfg = PgPoolConfig {
+        min_size: 0,
+        max_size: 1,
+        idle_timeout_ms: 30000,
+        max_lifetime_ms: 300000,
+        health_check_sql: "SELECT 1",
+        leak_detection_threshold_ms: 60000,
+    };
+    let pool = must_pool(create_pool(cfg, pool_cfg));
+    let acquired = must_acquire(acquire(pool));
+
+    match acquire(acquired.pool) {
+        Ok(extra) => fail_unexpected_saturation_success(extra),
+        Err(err) => if string_equals(message(err), "pool exhausted: max_size reached") {
+            ()
+        } else {
+            panic("pcfg-005 saturation should fail with deterministic pool exhausted error");
+        },
+    };
+
+    let released = must_release(release(acquired.pool, acquired.lease));
+    let closed = close_pool_or_panic(released.pool);
+    let _closed_idle = closed.closed_idle_clients;
+}
+
+#[test]
+fn test_live_pcfg_005_pool_leak_detection_counts_active_leases() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let pool_cfg = PgPoolConfig {
+        min_size: 0,
+        max_size: 2,
+        idle_timeout_ms: 30000,
+        max_lifetime_ms: 300000,
+        health_check_sql: "SELECT 1",
+        leak_detection_threshold_ms: 1,
+    };
+    let pool = must_pool(create_pool(cfg, pool_cfg));
+    let acquired = must_acquire(acquire(pool));
+    let stats = inspect_stats_at(acquired.pool, acquired.pool.last_tick_ms + 5);
+    assert(stats.leaked_clients == 1);
+
+    let released = must_release(release(acquired.pool, acquired.lease));
+    let closed = close_pool_or_panic(released.pool);
+    let _closed_idle = closed.closed_idle_clients;
+}

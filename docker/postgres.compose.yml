@@ -1,16 +1,16 @@
 services:
   postgres:
-    image: postgres:16
-    container_name: aic-postgres-client-it
+    image: ${PG_IMAGE:-postgres:16}
+    container_name: ${PG_CONTAINER_NAME:-aic-postgres-client-it}
     environment:
-      POSTGRES_USER: aic
-      POSTGRES_PASSWORD: aicpass
-      POSTGRES_DB: aicdb
-      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+      POSTGRES_USER: ${PGUSER:-aic}
+      POSTGRES_PASSWORD: ${PGPASSWORD:-aicpass}
+      POSTGRES_DB: ${PGDATABASE:-aicdb}
+      POSTGRES_INITDB_ARGS: --auth-host=${PG_AUTH_HOST:-scram-sha-256} --auth-local=${PG_AUTH_LOCAL:-scram-sha-256}
     ports:
-      - "55432:5432"
+      - "${PGPORT_HOST:-55432}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U aic -d aicdb"]
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-aic} -d ${PGDATABASE:-aicdb}"]
       interval: 2s
       timeout: 2s
       retries: 30

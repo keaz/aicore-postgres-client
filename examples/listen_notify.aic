@@ -1,0 +1,125 @@
+module pg.examples.listen_notify;
+
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+import std.io;
+import std.string;
+import std.vec;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 1000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn panic_query(err: PgError, fallback: PgClient) -> PgQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: fallback,
+        result: empty_result(),
+    }
+}
+
+fn panic_poll(err: PgError, fallback: PgClient) -> PgNotificationPollOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgNotificationPollOutcome {
+        client: fallback,
+        notification: None(),
+    }
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_query(client: PgClient, sql: String) -> PgQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match simple_query(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query(err, client),
+    }
+}
+
+fn must_client(raw: Result[PgClient, PgError], fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    match raw {
+        Ok(client) => client,
+        Err(err) => panic_client(err, fallback),
+    }
+}
+
+fn must_poll(client: PgClient) -> PgNotificationPollOutcome effects { io, net, time } capabilities { io, net, time } {
+    match poll_notification(client) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_poll(err, client),
+    }
+}
+
+fn notify_sql(channel: String, payload: String) -> String {
+    string.format("NOTIFY {0}, '{1}'", vec.append(vec.vec_of(channel), vec.vec_of(payload)))
+}
+
+fn log_notification_and_true(note: PgNotification) -> Bool effects { io } capabilities { io } {
+    let fields = vec.append(
+        vec.append(vec.vec_of(note.channel), vec.vec_of(note.payload)),
+        vec.vec_of(string.int_to_string(note.backend_pid)),
+    );
+    println_str(string.format("notification channel={0} payload={1} pid={2}", fields));
+    true
+}
+
+fn observe_notification(raw: Option[PgNotification]) -> Bool effects { io } capabilities { io } {
+    match raw {
+        Some(note) => log_notification_and_true(note),
+        None => false,
+    }
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let channel = "listen_notify_demo";
+    let payload = "hello-from-notifier";
+
+    let mut listener = must_connect(cfg);
+    let mut notifier = must_connect(cfg);
+
+    listener = must_client(subscribe(listener, channel), listener);
+    notifier = must_query(notifier, notify_sql(channel, payload)).client;
+
+    let mut observed = false;
+    let mut attempts = 0;
+    while !observed && attempts < 10 {
+        let polled = must_poll(listener);
+        listener = polled.client;
+        observed = observe_notification(polled.notification);
+        attempts = attempts + 1;
+    };
+
+    if !observed {
+        println_str("no notification observed before timeout window");
+    } else {
+        ()
+    };
+
+    listener = must_client(unsubscribe(listener, channel), listener);
+    listener = must_client(close(listener), listener);
+    notifier = must_client(close(notifier), notifier);
+
+    let _listener_closed = listener.closed;
+    let _notifier_closed = notifier.closed;
+    0
+}

@@ -260,6 +260,9 @@ pub enum PgParam {
     ParamEnum(String),
     ParamDomain(String),
     ParamComposite(Vec[Option[String]]),
+    ParamEnumTyped(PgEnumValue),
+    ParamDomainTyped(PgDomainValue),
+    ParamCompositeTyped(PgCompositeValue),
     ParamExtension(String),
     ParamBoolArray(Vec[Option[Bool]]),
     ParamInt2Array(Vec[Option[Int]]),
@@ -684,6 +687,63 @@ pub fn pg_can_decode_builtin_by_oid_and_format(type_oid: Int, format_code: Int) 
     }
 }
 
+fn normalized_param_identity_oid(type_oid: Int) -> Int {
+    if type_oid > 0 {
+        type_oid
+    } else {
+        0
+    }
+}
+
+pub fn param_enum_typed(label: String, type_oid: Int, type_name: String) -> PgParam {
+    ParamEnumTyped(PgEnumValue {
+        type_oid: normalized_param_identity_oid(type_oid),
+        type_name: type_name,
+        label: label,
+    })
+}
+
+pub fn param_domain_typed(text: String, type_oid: Int, type_name: String, domain_base_oid: Int) -> PgParam {
+    ParamDomainTyped(PgDomainValue {
+        type_oid: normalized_param_identity_oid(type_oid),
+        type_name: type_name,
+        domain_base_oid: domain_base_oid,
+        text: text,
+    })
+}
+
+pub fn param_composite_typed(fields: Vec[Option[String]], type_oid: Int, type_name: String) -> PgParam {
+    ParamCompositeTyped(PgCompositeValue {
+        type_oid: normalized_param_identity_oid(type_oid),
+        type_name: type_name,
+        fields: fields,
+    })
+}
+
+pub fn param_type_hint_for_param(param: PgParam) -> Option[PgTypeHint] {
+    match param {
+        ParamEnumTyped(value) => Some(PgTypeHint {
+            oid: normalized_param_identity_oid(value.type_oid),
+            type_name: value.type_name,
+            kind: EnumType(),
+            domain_base_oid: 0,
+        }),
+        ParamDomainTyped(value) => Some(PgTypeHint {
+            oid: normalized_param_identity_oid(value.type_oid),
+            type_name: value.type_name,
+            kind: DomainType(),
+            domain_base_oid: value.domain_base_oid,
+        }),
+        ParamCompositeTyped(value) => Some(PgTypeHint {
+            oid: normalized_param_identity_oid(value.type_oid),
+            type_name: value.type_name,
+            kind: CompositeType(),
+            domain_base_oid: 0,
+        }),
+        _ => None(),
+    }
+}
+
 pub fn pg_default_type_oid_for_param(param: PgParam) -> Int {
     match param {
         DbNull() => 0,
@@ -750,6 +810,9 @@ pub fn pg_default_type_oid_for_param(param: PgParam) -> Int {
         ParamEnum(_) => 0,
         ParamDomain(_) => 0,
         ParamComposite(_) => 0,
+        ParamEnumTyped(value) => normalized_param_identity_oid(value.type_oid),
+        ParamDomainTyped(value) => normalized_param_identity_oid(value.type_oid),
+        ParamCompositeTyped(value) => normalized_param_identity_oid(value.type_oid),
         ParamExtension(_) => 0,
     }
 }
@@ -3611,9 +3674,9 @@ fn scalar_to_param(value: PgScalarValue) -> PgParam {
         Path(v) => ParamPath(v),
         Polygon(v) => ParamPolygon(v),
         Circle(v) => ParamCircle(v),
-        EnumValue(v) => ParamEnum(v.label),
-        DomainValue(v) => ParamDomain(v.text),
-        CompositeValue(v) => ParamComposite(v.fields),
+        EnumValue(v) => ParamEnumTyped(v),
+        DomainValue(v) => ParamDomainTyped(v),
+        CompositeValue(v) => ParamCompositeTyped(v),
         ExtensionValue(v) => ParamExtension(v.text),
         BoolArray(v) => ParamBoolArray(v),
         Int2Array(v) => ParamInt2Array(v),
@@ -4755,6 +4818,9 @@ pub fn param_to_text(param: PgParam) -> Option[String] {
         ParamEnum(value) => Some(value),
         ParamDomain(value) => Some(value),
         ParamComposite(values) => Some(pg_composite_to_text(values)),
+        ParamEnumTyped(value) => Some(value.label),
+        ParamDomainTyped(value) => Some(value.text),
+        ParamCompositeTyped(value) => Some(pg_composite_to_text(value.fields)),
         ParamExtension(value) => Some(value),
         ParamBoolArray(values) => Some(pg_bool_array_param_to_text(values)),
         ParamInt2Array(values) => Some(pg_int_array_param_to_text(values)),

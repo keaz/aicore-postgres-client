@@ -1,0 +1,87 @@
+module pg.examples.failover_connect;
+
+import std.io;
+import std.tls;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn panic_config(err: PgError) -> PgFailoverConfig effects { io } capabilities { io } {
+    panic(message(err));
+    default_failover_config(default_config())
+}
+
+fn fallback_client(cfg: PgConfig) -> PgClient {
+    PgClient {
+        stream: byte_stream_from_tcp(0),
+        config: cfg,
+        backend_pid: 0,
+        backend_key: 0,
+        txn_status: 73,
+        parameters: vec.new_vec(),
+        type_hints: empty_type_hints(),
+        extension_codecs: empty_extension_codecs(),
+        closed: true,
+    }
+}
+
+fn panic_connect(err: PgError, cfg: PgFailoverConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    fallback_client(cfg.base)
+}
+
+fn panic_query(err: PgError, client: PgClient) -> PgQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: client,
+        result: empty_result(),
+    }
+}
+
+fn panic_close(err: PgError, client: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    client
+}
+
+fn first_cell_text(result: PgResult) -> String {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    match cell {
+        Some(v) => v,
+        None => "",
+    }
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let raw = parse_failover_conninfo(
+        "postgresql://aic:aicpass@127.0.0.1:55432/aicdb?hosts=127.0.0.1:65530,127.0.0.1:55432&failover_strategy=sequential&failover_max_retries=1&target_session_attributes=read-write"
+    );
+    let failover_cfg = match raw {
+        Ok(cfg) => cfg,
+        Err(err) => panic_config(err),
+    };
+
+    let client = match connect_failover(failover_cfg) {
+        Ok(v) => v,
+        Err(err) => panic_connect(err, failover_cfg),
+    };
+    let outcome = match simple_query(client, "SELECT current_database()") {
+        Ok(v) => v,
+        Err(err) => panic_query(err, client),
+    };
+    println_str(first_cell_text(outcome.result));
+    let closed = match close(outcome.client) {
+        Ok(v) => v,
+        Err(err) => panic_close(err, outcome.client),
+    };
+    let _closed_ok = closed.closed;
+    0
+}

@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: ${PG_IMAGE:-postgres:16}
+    container_name: aic-postgres-client-pcfg003-tls
+    environment:
+      POSTGRES_USER: ${PGUSER:-aic}
+      POSTGRES_PASSWORD: ${PGPASSWORD:-aicpass}
+      POSTGRES_DB: ${PGDATABASE:-aicdb}
+      POSTGRES_INITDB_ARGS: --auth-host=${PG_AUTH_HOST:-trust} --auth-local=${PG_AUTH_LOCAL:-trust}
+    ports:
+      - "55442:5432"
+    volumes:
+      - ./certs:/tls-source:ro
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-aic} -d ${PGDATABASE:-aicdb}"]
+      interval: 2s
+      timeout: 2s
+      retries: 30

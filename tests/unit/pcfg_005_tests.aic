@@ -1,0 +1,161 @@
+module pg.tests.unit.pcfg_005;
+
+import std.string;
+import std.tls;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.pool;
+import pg.types;
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn expect_ok_bool[T, E](raw: Result[T, E]) -> Bool {
+    match raw {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn expect_ok_value[T](raw: Result[T, PgError], fallback: T) -> T {
+    match raw {
+        Ok(value) => value,
+        Err(_) => fallback,
+    }
+}
+
+fn expect_err_message[T](raw: Result[T, PgError]) -> String {
+    match raw {
+        Ok(_) => "",
+        Err(err) => message(err),
+    }
+}
+
+fn stub_client(closed: Bool) -> PgClient {
+    PgClient {
+        stream: byte_stream_from_tcp(0),
+        config: default_config(),
+        backend_pid: 0,
+        backend_key: 0,
+        txn_status: 73,
+        parameters: vec.new_vec(),
+        type_hints: empty_type_hints(),
+        extension_codecs: empty_extension_codecs(),
+        closed: closed,
+    }
+}
+
+#[test]
+fn test_pcfg_005_normalize_pool_config_rejects_invalid_sizes() -> () {
+    let invalid = PgPoolConfig {
+        min_size: 3,
+        max_size: 2,
+        idle_timeout_ms: 1000,
+        max_lifetime_ms: 2000,
+        health_check_sql: "SELECT 1",
+        leak_detection_threshold_ms: 5000,
+    };
+    let err = expect_err_message(normalize_pool_config(invalid));
+    assert(string_equals(err, "pool min_size must be <= max_size"));
+}
+
+#[test]
+fn test_pcfg_005_normalize_pool_config_trims_health_sql() -> () {
+    let raw = PgPoolConfig {
+        min_size: 0,
+        max_size: 4,
+        idle_timeout_ms: 1000,
+        max_lifetime_ms: 2000,
+        health_check_sql: "  SELECT 1  ",
+        leak_detection_threshold_ms: 5000,
+    };
+    let normalized = normalize_pool_config(raw);
+    assert(expect_ok_bool(normalized));
+    let cfg = expect_ok_value(normalized, default_pool_config());
+    assert(string_equals(cfg.health_check_sql, "SELECT 1"));
+}
+
+#[test]
+fn test_pcfg_005_can_acquire_reports_exhaustion_deterministically() -> () {
+    let exhausted = PgPool {
+        db_config: default_config(),
+        pool_config: PgPoolConfig {
+            min_size: 0,
+            max_size: 1,
+            idle_timeout_ms: 1000,
+            max_lifetime_ms: 2000,
+            health_check_sql: "SELECT 1",
+            leak_detection_threshold_ms: 5000,
+        },
+        idle_clients: vec.new_vec(),
+        active_leases: vec.vec_of(PgPoolLeaseRecord {
+            lease_id: 1,
+            created_at_ms: 10,
+            acquired_at_ms: 20,
+        }),
+        next_lease_id: 2,
+        closed: false,
+        last_tick_ms: 20,
+    };
+    let err = expect_err_message(can_acquire(exhausted));
+    assert(string_equals(err, "pool exhausted: max_size reached"));
+}
+
+#[test]
+fn test_pcfg_005_release_rejects_unknown_lease_id() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let pool = PgPool {
+        db_config: default_config(),
+        pool_config: default_pool_config(),
+        idle_clients: vec.new_vec(),
+        active_leases: vec.new_vec(),
+        next_lease_id: 1,
+        closed: false,
+        last_tick_ms: 0,
+    };
+    let unknown = PgPooledClient {
+        lease_id: 999,
+        client: stub_client(false),
+        created_at_ms: 0,
+        acquired_at_ms: 0,
+    };
+    let err = expect_err_message(release(pool, unknown));
+    assert(string_equals(err, "pool release failed: unknown lease id"));
+}
+
+#[test]
+fn test_pcfg_005_inspect_stats_counts_leaked_clients_after_threshold() -> () {
+    let pool = PgPool {
+        db_config: default_config(),
+        pool_config: PgPoolConfig {
+            min_size: 0,
+            max_size: 4,
+            idle_timeout_ms: 1000,
+            max_lifetime_ms: 2000,
+            health_check_sql: "SELECT 1",
+            leak_detection_threshold_ms: 100,
+        },
+        idle_clients: vec.new_vec(),
+        active_leases: vec.append(
+            vec.vec_of(PgPoolLeaseRecord {
+                lease_id: 1,
+                created_at_ms: 0,
+                acquired_at_ms: 10,
+            }),
+            vec.vec_of(PgPoolLeaseRecord {
+                lease_id: 2,
+                created_at_ms: 0,
+                acquired_at_ms: 190,
+            })
+        ),
+        next_lease_id: 3,
+        closed: false,
+        last_tick_ms: 50,
+    };
+    let stats = inspect_stats_at(pool, 220);
+    assert(stats.total_size == 2);
+    assert(stats.active_size == 2);
+    assert(stats.leaked_clients == 1);
+}

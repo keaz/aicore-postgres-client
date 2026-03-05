@@ -1,0 +1,143 @@
+module pg.examples.pipeline_mode;
+
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+import std.io;
+import std.string;
+import std.vec;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_prepare(err: PgError, fallback: PgClient, statement_name: String) -> PgPrepareOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgPrepareOutcome {
+        client: fallback,
+        statement: empty_prepared_statement(statement_name),
+    }
+}
+
+fn panic_pipeline(err: PgError, fallback: PgClient) -> PgBatchQueryOutcome[PgClient] effects { io } capabilities { io } {
+    panic(message(err));
+    PgBatchQueryOutcome {
+        client: fallback,
+        results: vec.new_vec(),
+    }
+}
+
+fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, rand, time } capabilities { io, net, rand, time } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_prepare(client: PgClient, statement_name: String, sql: String) -> PgPrepareOutcome effects { io, net, time } capabilities { io, net, time } {
+    match prepare_extended(client, statement_name, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_prepare(err, client, statement_name),
+    }
+}
+
+fn must_pipeline(raw: Result[PgBatchQueryOutcome[PgClient], PgError], fallback: PgClient) -> PgBatchQueryOutcome[PgClient] effects { io } capabilities { io } {
+    match raw {
+        Ok(outcome) => outcome,
+        Err(err) => panic_pipeline(err, fallback),
+    }
+}
+
+fn first_cell_text(result: PgResult) -> String {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    match vec.get(row.values, 0) {
+        Some(v) => match v {
+            Some(text) => text,
+            None => "",
+        },
+        None => "",
+    }
+}
+
+fn result_at(results: Vec[PgResult], index: Int) -> PgResult {
+    match vec.get(results, index) {
+        Some(v) => v,
+        None => empty_result(),
+    }
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+
+    client = match close_prepared(client, "pipeline_mode_add") {
+        Ok(next) => next,
+        Err(_) => client,
+    };
+    client = match close_prepared(client, "pipeline_mode_mul") {
+        Ok(next) => next,
+        Err(_) => client,
+    };
+
+    let prepared_add = must_prepare(client, "pipeline_mode_add", "SELECT ($1::int + 1)::text");
+    client = prepared_add.client;
+
+    let prepared_mul = must_prepare(client, "pipeline_mode_mul", "SELECT ($1::int * 2)::text");
+    client = prepared_mul.client;
+
+    let op1 = PgPreparedPipelineOperation {
+        statement_name: "pipeline_mode_add",
+        params: vec.vec_of(ParamInt(1)),
+    };
+    let op2 = PgPreparedPipelineOperation {
+        statement_name: "pipeline_mode_mul",
+        params: vec.vec_of(ParamInt(5)),
+    };
+    let op3 = PgPreparedPipelineOperation {
+        statement_name: "pipeline_mode_add",
+        params: vec.vec_of(ParamInt(9)),
+    };
+    let operations = vec.append(
+        vec.append(vec.vec_of(op1), vec.vec_of(op2)),
+        vec.vec_of(op3)
+    );
+
+    let pipelined = must_pipeline(execute_prepared_pipeline_typed(client, operations), client);
+    client = pipelined.client;
+
+    println_str(string.format("pipeline[0]: {0}", vec.vec_of(first_cell_text(result_at(pipelined.results, 0)))));
+    println_str(string.format("pipeline[1]: {0}", vec.vec_of(first_cell_text(result_at(pipelined.results, 1)))));
+    println_str(string.format("pipeline[2]: {0}", vec.vec_of(first_cell_text(result_at(pipelined.results, 2)))));
+
+    client = match close_prepared(client, "pipeline_mode_add") {
+        Ok(next) => next,
+        Err(err) => panic_client(err, client),
+    };
+    client = match close_prepared(client, "pipeline_mode_mul") {
+        Ok(next) => next,
+        Err(err) => panic_client(err, client),
+    };
+    client = match close(client) {
+        Ok(next) => next,
+        Err(err) => panic_client(err, client),
+    };
+    let _closed_ok = client.closed;
+    0
+}

@@ -26,18 +26,22 @@
 - Cancellation is confirmed only on the target query connection (typically SQLSTATE `57014`, e.g. `canceling statement due to user request`).
 - If the target query already finished, cancel has no effect.
 
-## Live Verification Semantics (`PCTRL-001` current)
+## Live Verification Semantics (`PCTRL-001`)
 
-- Start a long-running in-flight `COPY OUT` query via `open_copy_out(...)` on the target client.
+- Start a deterministic in-flight `COPY OUT` query via `open_copy_out(...)` using:
+  - `COPY (SELECT repeat('x', 4096) FROM generate_series(1, 1000000) AS s(i) WHERE NOT (pg_sleep(0.0005) IS NULL)) TO STDOUT WITH (FORMAT CSV)`
+- Perform one warmup `read_copy_out(...)` before sending cancel so the stream is confirmed active.
 - Build a control client with the same backend pid/key and call `cancel_request(control)`.
-- Continue reading the target stream with bounded attempts to verify:
-  - cancel path does not corrupt stream state
-  - query does not unexpectedly complete during verification window
-  - edge failures are deterministic:
-    - closed client returns `Closed`
-    - missing backend key data returns `Protocol(\"cancel request requires backend pid and backend key\")`
-
-Strict SQLSTATE `57014` confirmation remains tracked as the final `PCTRL-001` completion criterion.
+- Confirm cancellation strictly with bounded `read_copy_out(...)` calls on the target stream and require a `Server` error with SQLSTATE `57014`.
+- Keep the bounded loop deterministic and finite (`max_attempts=128`, retry-cancel interval `4`) so failure exits quickly when `57014` is not observed.
+- Treat any non-`57014` outcome as failure, including:
+  - stream completion (`CopyDone`) before `57014`
+  - bounded-read exhaustion without observing `57014`
+  - non-`Server` errors (for example timeout/transport failures)
+- Edge-path assertions remain deterministic:
+  - closed client returns `Closed`
+  - missing backend key data returns `Protocol(\"cancel request requires backend pid and backend key\")`
+  - unreachable cancel endpoint returns transport-class error (`Net`/`Stream`)
 
 ## Current Limitations
 

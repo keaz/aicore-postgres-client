@@ -2982,6 +2982,152 @@ fn test_ptype_007_param_type_oids_with_hints_null_heavy_params() -> () {
 }
 
 #[test]
+fn test_ptype_021_udt_param_type_identity_infers_prepare_oids_without_manual_hints() -> () {
+    let enum_hint_ok = match param_type_hint_for_param(param_enum_typed("active", 91001, "status_enum")) {
+        Some(hint) => hint.oid == 91001
+            && string_equals(hint.type_name, "status_enum")
+            && match hint.kind {
+                EnumType() => true,
+                _ => false,
+            },
+        None => false,
+    };
+    assert(enum_hint_ok);
+
+    let domain_hint_ok = match param_type_hint_for_param(param_domain_typed("42", 91002, "positive_qty", pg_oid_int4())) {
+        Some(hint) => hint.oid == 91002
+            && hint.domain_base_oid == pg_oid_int4()
+            && string_equals(hint.type_name, "positive_qty")
+            && match hint.kind {
+                DomainType() => true,
+                _ => false,
+            },
+        None => false,
+    };
+    assert(domain_hint_ok);
+
+    let composite_seed = vec.append(vec.vec_of(Some("1")), vec.vec_of(Some("alpha")));
+    let composite_hint_ok = match param_type_hint_for_param(param_composite_typed(composite_seed, 91003, "demo_pair")) {
+        Some(hint) => hint.oid == 91003
+            && string_equals(hint.type_name, "demo_pair")
+            && match hint.kind {
+                CompositeType() => true,
+                _ => false,
+            },
+        None => false,
+    };
+    assert(composite_hint_ok);
+
+    assert(pg_default_type_oid_for_param(param_enum_typed("active", 91001, "status_enum")) == 91001);
+    assert(pg_default_type_oid_for_param(param_domain_typed("42", 91002, "positive_qty", pg_oid_int4())) == 91002);
+    assert(
+        pg_default_type_oid_for_param(
+            param_composite_typed(
+                vec.append(vec.vec_of(Some("1")), vec.vec_of(Some("alpha"))),
+                91003,
+                "demo_pair"
+            )
+        ) == 91003
+    );
+
+    let enum_text_ok = match param_to_text(param_enum_typed("active", 91001, "status_enum")) {
+        Some(value) => string_equals(value, "active"),
+        None => false,
+    };
+    assert(enum_text_ok);
+
+    let domain_text_ok = match param_to_text(param_domain_typed("42", 91002, "positive_qty", pg_oid_int4())) {
+        Some(value) => string_equals(value, "42"),
+        None => false,
+    };
+    assert(domain_text_ok);
+
+    let composite_text = param_to_text(
+        param_composite_typed(
+            vec.append(vec.vec_of(Some("1")), vec.vec_of(Some("alpha"))),
+            91003,
+            "demo_pair"
+        )
+    );
+    let composite_text_ok = match composite_text {
+        Some(value) => string_equals(value, "(1,alpha)"),
+        None => false,
+    };
+    assert(composite_text_ok);
+
+    let params = vec.append(
+        vec.append(
+            vec.vec_of(param_enum_typed("active", 91001, "status_enum")),
+            vec.vec_of(param_domain_typed("42", 91002, "positive_qty", pg_oid_int4()))
+        ),
+        vec.vec_of(
+            param_composite_typed(
+                vec.append(vec.vec_of(Some("1")), vec.vec_of(Some("alpha"))),
+                91003,
+                "demo_pair"
+            )
+        )
+    );
+    let oids = param_type_oids_for_params(params);
+    assert(oids.len == 3);
+    assert(match vec.get(oids, 0) { Some(v) => v, None => -1 } == 91001);
+    assert(match vec.get(oids, 1) { Some(v) => v, None => -1 } == 91002);
+    assert(match vec.get(oids, 2) { Some(v) => v, None => -1 } == 91003);
+}
+
+#[test]
+fn test_ptype_021_udt_param_type_identity_null_and_invalid_fallback_paths() -> () {
+    let null_param: PgParam = DbNull();
+    let mut params: Vec[PgParam] = vec.new_vec();
+    params = vec.push(params, null_param);
+    params = vec.push(params, param_enum_typed("active", -7, "status_enum"));
+    params = vec.push(params, param_domain_typed("42", 0, "positive_qty", pg_oid_int4()));
+    params = vec.push(
+        params,
+        param_composite_typed(
+            vec.append(vec.vec_of(Some("1")), vec.vec_of(Some("alpha"))),
+            91003,
+            "demo_pair"
+        )
+    );
+    params = vec.push(
+        params,
+        param_composite_typed(
+            vec.append(vec.vec_of(Some("2")), vec.vec_of(Some("beta"))),
+            -11,
+            "demo_pair"
+        )
+    );
+
+    let mut hints: Vec[Int] = vec.new_vec();
+    hints = vec.push(hints, pg_oid_text());
+    hints = vec.push(hints, 0);
+    hints = vec.push(hints, pg_oid_int4());
+    hints = vec.push(hints, 0);
+    hints = vec.push(hints, 0);
+
+    let oids = param_type_oids_with_hints(params, hints);
+    assert(oids.len == 5);
+    assert(match vec.get(oids, 0) { Some(v) => v, None => -1 } == pg_oid_text());
+    assert(match vec.get(oids, 1) { Some(v) => v, None => -1 } == 0);
+    assert(match vec.get(oids, 2) { Some(v) => v, None => -1 } == pg_oid_int4());
+    assert(match vec.get(oids, 3) { Some(v) => v, None => -1 } == 91003);
+    assert(match vec.get(oids, 4) { Some(v) => v, None => -1 } == 0);
+
+    assert(pg_default_type_oid_for_param(param_enum_typed("active", -7, "status_enum")) == 0);
+    assert(pg_default_type_oid_for_param(param_domain_typed("42", 0, "positive_qty", pg_oid_int4())) == 0);
+    assert(
+        pg_default_type_oid_for_param(
+            param_composite_typed(
+                vec.append(vec.vec_of(Some("2")), vec.vec_of(Some("beta"))),
+                -11,
+                "demo_pair"
+            )
+        ) == 0
+    );
+}
+
+#[test]
 fn test_ptype_009_array_param_to_text_literals() -> () {
     let mut text_values: Vec[Option[String]] = vec.new_vec();
     text_values = vec.push(text_values, Some("alpha"));

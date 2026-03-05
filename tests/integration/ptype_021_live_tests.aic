@@ -1,0 +1,171 @@
+module pg.tests.integration.ptype_021_live;
+
+import std.io;
+import std.string;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_query(err: PgError, fallback: PgClient) -> PgQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: fallback,
+        result: empty_result(),
+    }
+}
+
+fn panic_prepare(err: PgError, statement_name: String, fallback: PgClient) -> PgPrepareOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgPrepareOutcome {
+        client: fallback,
+        statement: empty_prepared_statement(statement_name),
+    }
+}
+
+fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_query(client: PgClient, sql: String) -> PgQueryOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match simple_query(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query(err, client),
+    }
+}
+
+fn must_prepare_with_params(client: PgClient, statement_name: String, sql: String, params: Vec[PgParam]) -> PgPrepareOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match prepare_with_params(client, statement_name, sql, params) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_prepare(err, statement_name, client),
+    }
+}
+
+fn must_client(raw: Result[PgClient, PgError], fallback: PgClient) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match raw {
+        Ok(client) => client,
+        Err(err) => panic_client(err, fallback),
+    }
+}
+
+fn first_cell_as_int(result: PgResult) -> Int {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    let text: String = match cell {
+        Some(v) => v,
+        None => "0",
+    };
+    match string.parse_int(text) {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+#[test]
+fn test_live_ptype_021_udt_param_identity_stabilizes_prepare_without_casts_or_hints() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+
+    let dropped_enum = must_query(client, "DROP TYPE IF EXISTS ptype_021_status_enum");
+    client = dropped_enum.client;
+    let dropped_domain = must_query(client, "DROP DOMAIN IF EXISTS ptype_021_qty_domain");
+    client = dropped_domain.client;
+    let dropped_composite = must_query(client, "DROP TYPE IF EXISTS ptype_021_pair");
+    client = dropped_composite.client;
+
+    let created_enum = must_query(client, "CREATE TYPE ptype_021_status_enum AS ENUM ('active', 'inactive')");
+    client = created_enum.client;
+    let created_domain = must_query(client, "CREATE DOMAIN ptype_021_qty_domain AS INT CHECK (VALUE > 0)");
+    client = created_domain.client;
+    let created_composite = must_query(client, "CREATE TYPE ptype_021_pair AS (id INT, label TEXT)");
+    client = created_composite.client;
+
+    let enum_oid_q = must_query(client, "SELECT oid::int FROM pg_type WHERE typname = 'ptype_021_status_enum' LIMIT 1");
+    client = enum_oid_q.client;
+    let enum_oid = first_cell_as_int(enum_oid_q.result);
+
+    let domain_oid_q = must_query(client, "SELECT oid::int FROM pg_type WHERE typname = 'ptype_021_qty_domain' LIMIT 1");
+    client = domain_oid_q.client;
+    let domain_oid = first_cell_as_int(domain_oid_q.result);
+
+    let composite_oid_q = must_query(client, "SELECT oid::int FROM pg_type WHERE typname = 'ptype_021_pair' LIMIT 1");
+    client = composite_oid_q.client;
+    let composite_oid = first_cell_as_int(composite_oid_q.result);
+
+    let poly_sql = "SELECT pg_typeof($1)::text AS enum_t, pg_typeof($2)::text AS domain_t, pg_typeof($3)::text AS composite_t, ($1 IS NULL) AS enum_null, ($2 IS NULL) AS domain_null, ($3 IS NULL) AS composite_null";
+    let legacy_seed_pair = vec.append(vec.vec_of(Some("1")), vec.vec_of(Some("alpha")));
+    let legacy_seed_params = vec.append(
+        vec.append(vec.vec_of(ParamEnum("active")), vec.vec_of(ParamDomain("42"))),
+        vec.vec_of(ParamComposite(legacy_seed_pair))
+    );
+    let legacy_prepare = prepare_with_params(client, "ptype_021_poly_legacy", poly_sql, legacy_seed_params);
+    let legacy_prepare_failed = match legacy_prepare {
+        Ok(_) => false,
+        Err(_) => true,
+    };
+    if !legacy_prepare_failed {
+        panic("ptype-021 legacy udt params should fail unresolved polymorphic prepare");
+    } else { () };
+
+    let typed_seed_params = vec.append(
+        vec.append(
+            vec.vec_of(param_enum_typed("active", enum_oid, "ptype_021_status_enum")),
+            vec.vec_of(param_domain_typed("42", domain_oid, "ptype_021_qty_domain", pg_oid_int4()))
+        ),
+        vec.vec_of(
+            param_composite_typed(
+                vec.append(vec.vec_of(Some("1")), vec.vec_of(Some("alpha"))),
+                composite_oid,
+                "ptype_021_pair"
+            )
+        )
+    );
+    let prepared_typed = must_prepare_with_params(client, "ptype_021_poly_typed", poly_sql, typed_seed_params);
+    client = prepared_typed.client;
+
+    client = must_client(close_prepared(client, "ptype_021_poly_typed"), client);
+    let dropped_composite_end = must_query(client, "DROP TYPE IF EXISTS ptype_021_pair");
+    client = dropped_composite_end.client;
+    let dropped_domain_end = must_query(client, "DROP DOMAIN IF EXISTS ptype_021_qty_domain");
+    client = dropped_domain_end.client;
+    let dropped_enum_end = must_query(client, "DROP TYPE IF EXISTS ptype_021_status_enum");
+    client = dropped_enum_end.client;
+
+    let closed = close(client);
+    let closed_ok = match closed {
+        Ok(_) => true,
+        Err(_) => false,
+    };
+    if closed_ok { () } else { panic("ptype-021 close failed"); };
+}

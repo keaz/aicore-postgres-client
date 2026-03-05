@@ -1,0 +1,574 @@
+module pg.pool;
+
+import std.string;
+import std.time;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+
+pub struct PgPoolConfig {
+    pub min_size: Int,
+    pub max_size: Int,
+    pub idle_timeout_ms: Int,
+    pub max_lifetime_ms: Int,
+    pub health_check_sql: String,
+    pub leak_detection_threshold_ms: Int,
+}
+
+pub struct PgPoolIdleClient {
+    pub client: PgClient,
+    pub created_at_ms: Int,
+    pub last_used_at_ms: Int,
+}
+
+pub struct PgPooledClient {
+    pub lease_id: Int,
+    pub client: PgClient,
+    pub created_at_ms: Int,
+    pub acquired_at_ms: Int,
+}
+
+pub struct PgPoolLeaseRecord {
+    pub lease_id: Int,
+    pub created_at_ms: Int,
+    pub acquired_at_ms: Int,
+}
+
+pub struct PgPool {
+    pub db_config: PgConfig,
+    pub pool_config: PgPoolConfig,
+    pub idle_clients: Vec[PgPoolIdleClient],
+    pub active_leases: Vec[PgPoolLeaseRecord],
+    pub next_lease_id: Int,
+    pub closed: Bool,
+    pub last_tick_ms: Int,
+}
+
+pub struct PgPoolAcquireOutcome {
+    pub pool: PgPool,
+    pub lease: PgPooledClient,
+}
+
+pub struct PgPoolReleaseOutcome {
+    pub pool: PgPool,
+    pub returned_to_idle: Bool,
+    pub dropped_unhealthy: Bool,
+    pub dropped_expired: Bool,
+}
+
+pub struct PgPoolCloseOutcome {
+    pub pool: PgPool,
+    pub closed_idle_clients: Int,
+    pub active_leases: Int,
+}
+
+pub struct PgPoolStats {
+    pub min_size: Int,
+    pub max_size: Int,
+    pub total_size: Int,
+    pub idle_size: Int,
+    pub active_size: Int,
+    pub available: Int,
+    pub closed: Bool,
+    pub leaked_clients: Int,
+}
+
+struct IdlePopOutcome {
+    head: PgPoolIdleClient,
+    tail: Vec[PgPoolIdleClient],
+}
+
+struct LeaseRemoveOutcome {
+    found: Bool,
+    remaining: Vec[PgPoolLeaseRecord],
+}
+
+pub fn default_pool_config() -> PgPoolConfig {
+    PgPoolConfig {
+        min_size: 0,
+        max_size: 10,
+        idle_timeout_ms: 30000,
+        max_lifetime_ms: 300000,
+        health_check_sql: "SELECT 1",
+        leak_detection_threshold_ms: 60000,
+    }
+}
+
+pub fn normalize_pool_config(pool_config: PgPoolConfig) -> Result[PgPoolConfig, PgError] {
+    let health_sql = string.trim(pool_config.health_check_sql);
+    if pool_config.min_size < 0 {
+        Err(config_error("pool min_size must be >= 0"))
+    } else if pool_config.max_size <= 0 {
+        Err(config_error("pool max_size must be > 0"))
+    } else if pool_config.min_size > pool_config.max_size {
+        Err(config_error("pool min_size must be <= max_size"))
+    } else if pool_config.idle_timeout_ms < 0 {
+        Err(config_error("pool idle_timeout_ms must be >= 0"))
+    } else if pool_config.max_lifetime_ms < 0 {
+        Err(config_error("pool max_lifetime_ms must be >= 0"))
+    } else if pool_config.leak_detection_threshold_ms < 0 {
+        Err(config_error("pool leak_detection_threshold_ms must be >= 0"))
+    } else if string.len(health_sql) == 0 {
+        Err(config_error("pool health_check_sql must not be empty"))
+    } else {
+        Ok(PgPoolConfig {
+            min_size: pool_config.min_size,
+            max_size: pool_config.max_size,
+            idle_timeout_ms: pool_config.idle_timeout_ms,
+            max_lifetime_ms: pool_config.max_lifetime_ms,
+            health_check_sql: health_sql,
+            leak_detection_threshold_ms: pool_config.leak_detection_threshold_ms,
+        })
+    }
+}
+
+pub fn empty_pool(db_config: PgConfig, pool_config: PgPoolConfig) -> Result[PgPool, PgError] {
+    match normalize_pool_config(pool_config) {
+        Ok(normalized) => Ok(pool_state(
+            db_config,
+            normalized,
+            vec.new_vec(),
+            vec.new_vec(),
+            1,
+            false,
+            0,
+        )),
+        Err(err) => Err(err),
+    }
+}
+
+pub fn create_pool(db_config: PgConfig, pool_config: PgPoolConfig) -> Result[PgPool, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    match empty_pool(db_config, pool_config) {
+        Err(err) => Err(err),
+        Ok(value) => create_pool_from_empty(value),
+    }
+}
+
+pub fn can_acquire(pool: PgPool) -> Result[PgPool, PgError] {
+    if pool.closed {
+        Err(config_error("pool is closed"))
+    } else if pool.idle_clients.len == 0 && total_size(pool) >= pool.pool_config.max_size {
+        Err(config_error("pool exhausted: max_size reached"))
+    } else {
+        Ok(pool)
+    }
+}
+
+pub fn acquire(pool: PgPool) -> Result[PgPoolAcquireOutcome, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    let now = time.monotonic_ms();
+    let ticked = pool_with_tick(pool, now);
+    if ticked.closed {
+        Err(config_error("pool is closed"))
+    } else {
+        let reaped = reap_idle_clients(ticked, now);
+        acquire_after_reap(reaped, now)
+    }
+}
+
+pub fn release(pool: PgPool, lease: PgPooledClient) -> Result[PgPoolReleaseOutcome, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    let now = time.monotonic_ms();
+    let ticked = pool_with_tick(pool, now);
+    let removed = remove_active_lease(ticked.active_leases, lease.lease_id);
+    if !removed.found {
+        Err(config_error("pool release failed: unknown lease id"))
+    } else {
+        let detached = pool_state(
+            ticked.db_config,
+            ticked.pool_config,
+            ticked.idle_clients,
+            removed.remaining,
+            ticked.next_lease_id,
+            ticked.closed,
+            now,
+        );
+        release_after_detach(detached, lease, now)
+    }
+}
+
+pub fn close_pool(pool: PgPool) -> Result[PgPoolCloseOutcome, PgError] effects { net } capabilities { net } {
+    if pool.closed {
+        Ok(PgPoolCloseOutcome {
+            pool: pool,
+            closed_idle_clients: 0,
+            active_leases: pool.active_leases.len,
+        })
+    } else {
+        let mut closed_idle_clients = 0;
+        let mut i = 0;
+        while i < pool.idle_clients.len {
+            let next_closed_idle_clients = match vec.get(pool.idle_clients, i) {
+                Some(entry) => close_and_count(closed_idle_clients, entry.client),
+                None => closed_idle_clients,
+            };
+            closed_idle_clients = next_closed_idle_clients;
+            i = i + 1;
+        };
+        Ok(PgPoolCloseOutcome {
+            pool: pool_state(
+                pool.db_config,
+                pool.pool_config,
+                vec.new_vec(),
+                pool.active_leases,
+                pool.next_lease_id,
+                true,
+                pool.last_tick_ms,
+            ),
+            closed_idle_clients: closed_idle_clients,
+            active_leases: pool.active_leases.len,
+        })
+    }
+}
+
+pub fn inspect_stats(pool: PgPool) -> PgPoolStats {
+    inspect_stats_at(pool, pool.last_tick_ms)
+}
+
+pub fn inspect_stats_at(pool: PgPool, now_ms: Int) -> PgPoolStats {
+    let idle_size = pool.idle_clients.len;
+    let active_size = pool.active_leases.len;
+    let total = idle_size + active_size;
+    let capacity_remaining = if pool.pool_config.max_size > total {
+        pool.pool_config.max_size - total
+    } else {
+        0
+    };
+    let available = if pool.closed {
+        0
+    } else {
+        idle_size + capacity_remaining
+    };
+    PgPoolStats {
+        min_size: pool.pool_config.min_size,
+        max_size: pool.pool_config.max_size,
+        total_size: total,
+        idle_size: idle_size,
+        active_size: active_size,
+        available: available,
+        closed: pool.closed,
+        leaked_clients: leaked_client_count(pool.active_leases, pool.pool_config.leak_detection_threshold_ms, now_ms),
+    }
+}
+
+fn create_pool_from_empty(base_pool: PgPool) -> Result[PgPool, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    let now = time.monotonic_ms();
+    let ticked = pool_with_tick(base_pool, now);
+    ensure_min_size(ticked, now)
+}
+
+fn acquire_after_reap(pool: PgPool, now_ms: Int) -> Result[PgPoolAcquireOutcome, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    match pop_first_idle(pool.idle_clients) {
+        Some(popped) => acquire_from_idle(pool, popped, now_ms),
+        None => match can_acquire(pool) {
+            Err(err) => Err(err),
+            Ok(capable) => match connect(capable.db_config) {
+                Err(err) => Err(format_pool_error("pool connect failed during acquire", err)),
+                Ok(client) => match run_health_check(client, capable.pool_config.health_check_sql) {
+                    Ok(healthy_client) => Ok(lease_client(capable, healthy_client, now_ms, now_ms)),
+                    Err(err) => Err(format_pool_error("pool health check failed during acquire", err)),
+                },
+            },
+        },
+    }
+}
+
+fn acquire_from_idle(pool: PgPool, popped: IdlePopOutcome, now_ms: Int) -> Result[PgPoolAcquireOutcome, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    let without_head = pool_state(
+        pool.db_config,
+        pool.pool_config,
+        popped.tail,
+        pool.active_leases,
+        pool.next_lease_id,
+        pool.closed,
+        now_ms,
+    );
+    match run_health_check(popped.head.client, without_head.pool_config.health_check_sql) {
+        Ok(healthy_client) => Ok(lease_client(without_head, healthy_client, popped.head.created_at_ms, now_ms)),
+        Err(_) => acquire_after_reap(without_head, now_ms),
+    }
+}
+
+fn release_after_detach(pool: PgPool, lease: PgPooledClient, now_ms: Int) -> Result[PgPoolReleaseOutcome, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    if pool.closed {
+        let close_raw = close_if_open(lease.client);
+        let _close_ok = result_is_ok(close_raw);
+        Ok(PgPoolReleaseOutcome {
+            pool: pool,
+            returned_to_idle: false,
+            dropped_unhealthy: false,
+            dropped_expired: false,
+        })
+    } else if lease.client.closed || lifetime_expired(pool.pool_config, lease.created_at_ms, now_ms) {
+        let close_raw = close_if_open(lease.client);
+        let _close_ok = result_is_ok(close_raw);
+        match ensure_min_size(pool, now_ms) {
+            Ok(next_pool) => Ok(PgPoolReleaseOutcome {
+                pool: next_pool,
+                returned_to_idle: false,
+                dropped_unhealthy: false,
+                dropped_expired: true,
+            }),
+            Err(err) => Err(err),
+        }
+    } else {
+        match run_health_check(lease.client, pool.pool_config.health_check_sql) {
+            Ok(healthy_client) => release_return_idle(pool, healthy_client, lease.created_at_ms, now_ms),
+            Err(_) => release_drop_unhealthy(pool, now_ms),
+        }
+    }
+}
+
+fn release_return_idle(pool: PgPool, healthy_client: PgClient, created_at_ms: Int, now_ms: Int) -> Result[PgPoolReleaseOutcome, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    let with_idle = push_idle_client(pool, healthy_client, created_at_ms, now_ms);
+    match ensure_min_size(with_idle, now_ms) {
+        Ok(next_pool) => Ok(PgPoolReleaseOutcome {
+            pool: next_pool,
+            returned_to_idle: true,
+            dropped_unhealthy: false,
+            dropped_expired: false,
+        }),
+        Err(err) => Err(err),
+    }
+}
+
+fn release_drop_unhealthy(pool: PgPool, now_ms: Int) -> Result[PgPoolReleaseOutcome, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    match ensure_min_size(pool, now_ms) {
+        Ok(next_pool) => Ok(PgPoolReleaseOutcome {
+            pool: next_pool,
+            returned_to_idle: false,
+            dropped_unhealthy: true,
+            dropped_expired: false,
+        }),
+        Err(err) => Err(err),
+    }
+}
+
+fn total_size(pool: PgPool) -> Int {
+    pool.idle_clients.len + pool.active_leases.len
+}
+
+fn pool_state(db_config: PgConfig, pool_config: PgPoolConfig, idle_clients: Vec[PgPoolIdleClient], active_leases: Vec[PgPoolLeaseRecord], next_lease_id: Int, closed: Bool, last_tick_ms: Int) -> PgPool {
+    PgPool {
+        db_config: db_config,
+        pool_config: pool_config,
+        idle_clients: idle_clients,
+        active_leases: active_leases,
+        next_lease_id: next_lease_id,
+        closed: closed,
+        last_tick_ms: last_tick_ms,
+    }
+}
+
+fn pool_with_tick(pool: PgPool, tick_ms: Int) -> PgPool {
+    pool_state(
+        pool.db_config,
+        pool.pool_config,
+        pool.idle_clients,
+        pool.active_leases,
+        pool.next_lease_id,
+        pool.closed,
+        tick_ms,
+    )
+}
+
+fn age_ms(started_at_ms: Int, now_ms: Int) -> Int {
+    if now_ms < started_at_ms {
+        0
+    } else {
+        now_ms - started_at_ms
+    }
+}
+
+fn idle_expired(pool_config: PgPoolConfig, last_used_at_ms: Int, now_ms: Int) -> Bool {
+    pool_config.idle_timeout_ms > 0 && age_ms(last_used_at_ms, now_ms) >= pool_config.idle_timeout_ms
+}
+
+fn lifetime_expired(pool_config: PgPoolConfig, created_at_ms: Int, now_ms: Int) -> Bool {
+    pool_config.max_lifetime_ms > 0 && age_ms(created_at_ms, now_ms) >= pool_config.max_lifetime_ms
+}
+
+fn leaked_client_count(active_leases: Vec[PgPoolLeaseRecord], threshold_ms: Int, now_ms: Int) -> Int {
+    if threshold_ms == 0 {
+        active_leases.len
+    } else {
+        let mut leaked = 0;
+        let mut i = 0;
+        while i < active_leases.len {
+            match vec.get(active_leases, i) {
+                Some(lease) => if age_ms(lease.acquired_at_ms, now_ms) >= threshold_ms {
+                    leaked = leaked + 1;
+                } else {
+                    ()
+                },
+                None => (),
+            };
+            i = i + 1;
+        };
+        leaked
+    }
+}
+
+fn pop_first_idle(idle_clients: Vec[PgPoolIdleClient]) -> Option[IdlePopOutcome] {
+    match vec.get(idle_clients, 0) {
+        None => None(),
+        Some(head) => Some(IdlePopOutcome {
+            head: head,
+            tail: idle_tail_from(idle_clients, 1),
+        }),
+    }
+}
+
+fn idle_tail_from(idle_clients: Vec[PgPoolIdleClient], start_index: Int) -> Vec[PgPoolIdleClient] {
+    let mut tail: Vec[PgPoolIdleClient] = vec.new_vec();
+    let mut i = start_index;
+    while i < idle_clients.len {
+        let next_tail = match vec.get(idle_clients, i) {
+            Some(next) => vec.push(tail, next),
+            None => tail,
+        };
+        tail = next_tail;
+        i = i + 1;
+    };
+    tail
+}
+
+fn remove_active_lease(active_leases: Vec[PgPoolLeaseRecord], lease_id: Int) -> LeaseRemoveOutcome {
+    let mut found = false;
+    let mut remaining: Vec[PgPoolLeaseRecord] = vec.new_vec();
+    let mut i = 0;
+    while i < active_leases.len {
+        match vec.get(active_leases, i) {
+            Some(current) => if !found && current.lease_id == lease_id {
+                found = true;
+            } else {
+                remaining = vec.push(remaining, current);
+            },
+            None => (),
+        };
+        i = i + 1;
+    };
+    LeaseRemoveOutcome {
+        found: found,
+        remaining: remaining,
+    }
+}
+
+fn lease_client(pool: PgPool, client: PgClient, created_at_ms: Int, acquired_at_ms: Int) -> PgPoolAcquireOutcome {
+    let lease_id = pool.next_lease_id;
+    let lease_record = PgPoolLeaseRecord {
+        lease_id: lease_id,
+        created_at_ms: created_at_ms,
+        acquired_at_ms: acquired_at_ms,
+    };
+    let updated_pool = pool_state(
+        pool.db_config,
+        pool.pool_config,
+        pool.idle_clients,
+        vec.push(pool.active_leases, lease_record),
+        lease_id + 1,
+        pool.closed,
+        acquired_at_ms,
+    );
+    PgPoolAcquireOutcome {
+        pool: updated_pool,
+        lease: PgPooledClient {
+            lease_id: lease_id,
+            client: client,
+            created_at_ms: created_at_ms,
+            acquired_at_ms: acquired_at_ms,
+        },
+    }
+}
+
+fn push_idle_client(pool: PgPool, client: PgClient, created_at_ms: Int, now_ms: Int) -> PgPool {
+    let idle = PgPoolIdleClient {
+        client: client,
+        created_at_ms: created_at_ms,
+        last_used_at_ms: now_ms,
+    };
+    pool_state(
+        pool.db_config,
+        pool.pool_config,
+        vec.push(pool.idle_clients, idle),
+        pool.active_leases,
+        pool.next_lease_id,
+        pool.closed,
+        now_ms,
+    )
+}
+
+fn result_is_ok[T](raw: Result[T, PgError]) -> Bool {
+    match raw {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn close_and_count(current: Int, client: PgClient) -> Int effects { net } capabilities { net } {
+    let close_raw = close_if_open(client);
+    let _close_ok = result_is_ok(close_raw);
+    current + 1
+}
+
+fn close_if_open(client: PgClient) -> Result[PgClient, PgError] effects { net } capabilities { net } {
+    if client.closed {
+        Ok(client)
+    } else {
+        close(client)
+    }
+}
+
+fn run_health_check(client: PgClient, health_check_sql: String) -> Result[PgClient, PgError] effects { net, time } capabilities { net, time } {
+    match execute_simple(client, health_check_sql) {
+        Ok(outcome) => Ok(outcome.client),
+        Err(err) => Err(err),
+    }
+}
+
+fn reap_idle_clients(pool: PgPool, now_ms: Int) -> PgPool effects { net } capabilities { net } {
+    let mut kept: Vec[PgPoolIdleClient] = vec.new_vec();
+    let mut i = 0;
+    while i < pool.idle_clients.len {
+        match vec.get(pool.idle_clients, i) {
+            Some(current) => if idle_expired(pool.pool_config, current.last_used_at_ms, now_ms)
+                || lifetime_expired(pool.pool_config, current.created_at_ms, now_ms) {
+                let close_raw = close_if_open(current.client);
+                let _close_ok = result_is_ok(close_raw);
+            } else {
+                kept = vec.push(kept, current);
+            },
+            None => (),
+        };
+        i = i + 1;
+    };
+    pool_state(
+        pool.db_config,
+        pool.pool_config,
+        kept,
+        pool.active_leases,
+        pool.next_lease_id,
+        pool.closed,
+        now_ms,
+    )
+}
+
+fn ensure_min_size(pool: PgPool, now_ms: Int) -> Result[PgPool, PgError] effects { net, time, rand } capabilities { net, time, rand } {
+    if pool.closed || total_size(pool) >= pool.pool_config.min_size {
+        Ok(pool)
+    } else {
+        match connect(pool.db_config) {
+            Err(err) => Err(format_pool_error("pool connect failed while ensuring min_size", err)),
+            Ok(client) => match run_health_check(client, pool.pool_config.health_check_sql) {
+                Err(err) => Err(format_pool_error("pool health check failed while ensuring min_size", err)),
+                Ok(healthy_client) => ensure_min_size(push_idle_client(pool, healthy_client, now_ms, now_ms), now_ms),
+            },
+        }
+    }
+}
+
+fn format_pool_error(prefix: String, err: PgError) -> PgError {
+    config_error(string.format(
+        "{0}: {1}",
+        vec.append(vec.vec_of(prefix), vec.vec_of(message(err)))
+    ))
+}

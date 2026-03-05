@@ -18,6 +18,35 @@ pub struct PgConfig {
     pub prefer_tls: Bool,
     pub require_tls: Bool,
     pub tls_verify_server: Bool,
+    pub tls_verify_hostname: Bool,
+    pub tls_ca_cert_path: String,
+    pub tls_client_cert_path: String,
+    pub tls_client_key_path: String,
+}
+
+pub struct PgFailoverHost {
+    pub host: String,
+    pub port: Int,
+}
+
+pub enum PgFailoverStrategy {
+    Sequential,
+    Random,
+}
+
+pub enum PgTargetSessionAttributes {
+    Any,
+    ReadWrite,
+    ReadOnly,
+}
+
+pub struct PgFailoverConfig {
+    pub base: PgConfig,
+    pub hosts: Vec[PgFailoverHost],
+    pub max_retries_per_host: Int,
+    pub retry_delay_ms: Int,
+    pub strategy: PgFailoverStrategy,
+    pub target_session_attributes: PgTargetSessionAttributes,
 }
 
 struct UriHostPort {
@@ -31,6 +60,24 @@ struct UriQueryState {
     error: PgError,
 }
 
+struct FailoverConninfoState {
+    cfg: PgFailoverConfig,
+    failed: Bool,
+    error: PgError,
+}
+
+struct FailoverHostParseState {
+    hosts: Vec[PgFailoverHost],
+    failed: Bool,
+    error: PgError,
+}
+
+struct ConninfoOptionLookupState {
+    found: Option[String],
+    failed: Bool,
+    error: PgError,
+}
+
 pub struct PgEnvVar {
     pub key: String,
     pub value: String,
@@ -40,6 +87,7 @@ struct SslModeFlags {
     prefer_tls: Bool,
     require_tls: Bool,
     tls_verify_server: Bool,
+    tls_verify_hostname: Bool,
 }
 
 struct EnvApplyState {
@@ -62,6 +110,32 @@ pub fn default_config() -> PgConfig {
         prefer_tls: false,
         require_tls: false,
         tls_verify_server: true,
+        tls_verify_hostname: true,
+        tls_ca_cert_path: "",
+        tls_client_cert_path: "",
+        tls_client_key_path: "",
+    }
+}
+
+pub fn default_failover_config(base: PgConfig) -> PgFailoverConfig {
+    PgFailoverConfig {
+        base: base,
+        hosts: vec.vec_of(PgFailoverHost {
+            host: base.host,
+            port: base.port,
+        }),
+        max_retries_per_host: 0,
+        retry_delay_ms: 0,
+        strategy: Sequential(),
+        target_session_attributes: Any(),
+    }
+}
+
+pub fn target_session_attributes_label(value: PgTargetSessionAttributes) -> String {
+    match value {
+        Any() => "any",
+        ReadWrite() => "read-write",
+        ReadOnly() => "read-only",
     }
 }
 
@@ -79,6 +153,10 @@ pub fn with_auth(config: PgConfig, user: String, password: String, database: Str
         prefer_tls: config.prefer_tls,
         require_tls: config.require_tls,
         tls_verify_server: config.tls_verify_server,
+        tls_verify_hostname: config.tls_verify_hostname,
+        tls_ca_cert_path: config.tls_ca_cert_path,
+        tls_client_cert_path: config.tls_client_cert_path,
+        tls_client_key_path: config.tls_client_key_path,
     }
 }
 
@@ -96,6 +174,10 @@ pub fn set_host_port(config: PgConfig, host: String, port: Int) -> PgConfig {
         prefer_tls: config.prefer_tls,
         require_tls: config.require_tls,
         tls_verify_server: config.tls_verify_server,
+        tls_verify_hostname: config.tls_verify_hostname,
+        tls_ca_cert_path: config.tls_ca_cert_path,
+        tls_client_cert_path: config.tls_client_cert_path,
+        tls_client_key_path: config.tls_client_key_path,
     }
 }
 
@@ -113,6 +195,10 @@ pub fn set_timeouts(config: PgConfig, connect_timeout_ms: Int, io_timeout_ms: In
         prefer_tls: config.prefer_tls,
         require_tls: config.require_tls,
         tls_verify_server: config.tls_verify_server,
+        tls_verify_hostname: config.tls_verify_hostname,
+        tls_ca_cert_path: config.tls_ca_cert_path,
+        tls_client_cert_path: config.tls_client_cert_path,
+        tls_client_key_path: config.tls_client_key_path,
     }
 }
 
@@ -130,6 +216,10 @@ fn set_config_application_name(config: PgConfig, application_name: String) -> Pg
         prefer_tls: config.prefer_tls,
         require_tls: config.require_tls,
         tls_verify_server: config.tls_verify_server,
+        tls_verify_hostname: config.tls_verify_hostname,
+        tls_ca_cert_path: config.tls_ca_cert_path,
+        tls_client_cert_path: config.tls_client_cert_path,
+        tls_client_key_path: config.tls_client_key_path,
     }
 }
 
@@ -147,6 +237,57 @@ pub fn set_tls(config: PgConfig, prefer_tls: Bool, require_tls: Bool, verify_ser
         prefer_tls: prefer_tls,
         require_tls: require_tls,
         tls_verify_server: verify_server,
+        tls_verify_hostname: verify_server,
+        tls_ca_cert_path: config.tls_ca_cert_path,
+        tls_client_cert_path: config.tls_client_cert_path,
+        tls_client_key_path: config.tls_client_key_path,
+    }
+}
+
+fn set_tls_with_preserved_hostname(config: PgConfig, prefer_tls: Bool, require_tls: Bool, verify_server: Bool) -> PgConfig {
+    let with_tls = set_tls(config, prefer_tls, require_tls, verify_server);
+    set_tls_hostname_verification(with_tls, config.tls_verify_hostname)
+}
+
+pub fn set_tls_hostname_verification(config: PgConfig, verify_hostname: Bool) -> PgConfig {
+    PgConfig {
+        host: config.host,
+        port: config.port,
+        user: config.user,
+        password: config.password,
+        database: config.database,
+        application_name: config.application_name,
+        connect_timeout_ms: config.connect_timeout_ms,
+        io_timeout_ms: config.io_timeout_ms,
+        max_frame_bytes: config.max_frame_bytes,
+        prefer_tls: config.prefer_tls,
+        require_tls: config.require_tls,
+        tls_verify_server: config.tls_verify_server,
+        tls_verify_hostname: verify_hostname,
+        tls_ca_cert_path: config.tls_ca_cert_path,
+        tls_client_cert_path: config.tls_client_cert_path,
+        tls_client_key_path: config.tls_client_key_path,
+    }
+}
+
+pub fn set_tls_cert_paths(config: PgConfig, ca_cert_path: String, client_cert_path: String, client_key_path: String) -> PgConfig {
+    PgConfig {
+        host: config.host,
+        port: config.port,
+        user: config.user,
+        password: config.password,
+        database: config.database,
+        application_name: config.application_name,
+        connect_timeout_ms: config.connect_timeout_ms,
+        io_timeout_ms: config.io_timeout_ms,
+        max_frame_bytes: config.max_frame_bytes,
+        prefer_tls: config.prefer_tls,
+        require_tls: config.require_tls,
+        tls_verify_server: config.tls_verify_server,
+        tls_verify_hostname: config.tls_verify_hostname,
+        tls_ca_cert_path: ca_cert_path,
+        tls_client_cert_path: client_cert_path,
+        tls_client_key_path: client_key_path,
     }
 }
 
@@ -169,6 +310,10 @@ pub fn normalize(config: PgConfig) -> Result[PgConfig, PgError] {
         Err(config_error("max_frame_bytes must be >= 1024"))
     } else if config.require_tls && !config.prefer_tls {
         Err(config_error("require_tls implies prefer_tls"))
+    } else if config.tls_verify_hostname && !config.tls_verify_server {
+        Err(config_error("tls_verify_hostname implies tls_verify_server"))
+    } else if tls_client_cert_key_pair_mismatch(config) {
+        Err(config_error("tls_client_cert_path and tls_client_key_path must be set together"))
     } else {
         Ok(config)
     }
@@ -238,6 +383,595 @@ pub fn parse_conninfo_with_base(base: PgConfig, text: String) -> Result[PgConfig
     }
 }
 
+pub fn parse_failover_conninfo(text: String) -> Result[PgFailoverConfig, PgError] {
+    parse_failover_conninfo_with_base(default_config(), text)
+}
+
+pub fn parse_failover_conninfo_with_base(base: PgConfig, text: String) -> Result[PgFailoverConfig, PgError] {
+    let parsed_base = parse_conninfo_with_base(base, text);
+    if is_error(parsed_base) {
+        Err(error_of(parsed_base, config_error("invalid configuration")))
+    } else {
+        let base_cfg = match parsed_base {
+            Ok(cfg) => cfg,
+            Err(_) => default_config(),
+        };
+        parse_failover_conninfo_after_base(base_cfg, text)
+    }
+}
+
+fn parse_failover_conninfo_after_base(base_cfg: PgConfig, text: String) -> Result[PgFailoverConfig, PgError] {
+    let mut state = failover_conninfo_state_ok(default_failover_config(base_cfg));
+    state = apply_failover_hosts_option(state, text);
+    state = apply_failover_strategy_option(state, text);
+    state = apply_failover_max_retries_option(state, text);
+    state = apply_failover_retry_delay_option(state, text);
+    state = apply_failover_target_session_attributes_option(state, text);
+
+    if state.failed {
+        Err(state.error)
+    } else {
+        normalize_failover_config(state.cfg)
+    }
+}
+
+fn failover_conninfo_state_ok(cfg: PgFailoverConfig) -> FailoverConninfoState {
+    FailoverConninfoState {
+        cfg: cfg,
+        failed: false,
+        error: config_error(""),
+    }
+}
+
+fn failover_conninfo_state_failed(cfg: PgFailoverConfig, err: PgError) -> FailoverConninfoState {
+    FailoverConninfoState {
+        cfg: cfg,
+        failed: true,
+        error: err,
+    }
+}
+
+fn set_failover_hosts(cfg: PgFailoverConfig, hosts: Vec[PgFailoverHost]) -> PgFailoverConfig {
+    PgFailoverConfig {
+        base: cfg.base,
+        hosts: hosts,
+        max_retries_per_host: cfg.max_retries_per_host,
+        retry_delay_ms: cfg.retry_delay_ms,
+        strategy: cfg.strategy,
+        target_session_attributes: cfg.target_session_attributes,
+    }
+}
+
+fn set_failover_strategy(cfg: PgFailoverConfig, strategy: PgFailoverStrategy) -> PgFailoverConfig {
+    PgFailoverConfig {
+        base: cfg.base,
+        hosts: cfg.hosts,
+        max_retries_per_host: cfg.max_retries_per_host,
+        retry_delay_ms: cfg.retry_delay_ms,
+        strategy: strategy,
+        target_session_attributes: cfg.target_session_attributes,
+    }
+}
+
+fn set_failover_max_retries(cfg: PgFailoverConfig, max_retries: Int) -> PgFailoverConfig {
+    PgFailoverConfig {
+        base: cfg.base,
+        hosts: cfg.hosts,
+        max_retries_per_host: max_retries,
+        retry_delay_ms: cfg.retry_delay_ms,
+        strategy: cfg.strategy,
+        target_session_attributes: cfg.target_session_attributes,
+    }
+}
+
+fn set_failover_retry_delay(cfg: PgFailoverConfig, retry_delay_ms: Int) -> PgFailoverConfig {
+    PgFailoverConfig {
+        base: cfg.base,
+        hosts: cfg.hosts,
+        max_retries_per_host: cfg.max_retries_per_host,
+        retry_delay_ms: retry_delay_ms,
+        strategy: cfg.strategy,
+        target_session_attributes: cfg.target_session_attributes,
+    }
+}
+
+fn set_failover_target_session_attributes(cfg: PgFailoverConfig, value: PgTargetSessionAttributes) -> PgFailoverConfig {
+    PgFailoverConfig {
+        base: cfg.base,
+        hosts: cfg.hosts,
+        max_retries_per_host: cfg.max_retries_per_host,
+        retry_delay_ms: cfg.retry_delay_ms,
+        strategy: cfg.strategy,
+        target_session_attributes: value,
+    }
+}
+
+fn apply_failover_hosts_option(state: FailoverConninfoState, text: String) -> FailoverConninfoState {
+    if state.failed {
+        state
+    } else {
+        let hosts_raw = conninfo_option_value(text, "hosts");
+        match hosts_raw {
+            Err(err) => failover_conninfo_state_failed(state.cfg, err),
+            Ok(raw_opt) => apply_failover_hosts_option_with_value(state.cfg, raw_opt),
+        }
+    }
+}
+
+fn apply_failover_hosts_option_with_value(cfg: PgFailoverConfig, raw_opt: Option[String]) -> FailoverConninfoState {
+    let has_value = match raw_opt {
+        Some(_) => true,
+        None => false,
+    };
+    if !has_value {
+        failover_conninfo_state_ok(cfg)
+    } else {
+        let hosts_text = match raw_opt {
+            Some(v) => v,
+            None => "",
+        };
+        let parsed_hosts = parse_failover_hosts(hosts_text, cfg.base.port);
+        match parsed_hosts {
+            Err(err) => failover_conninfo_state_failed(cfg, err),
+            Ok(hosts) => failover_conninfo_state_ok(set_failover_hosts(cfg, hosts)),
+        }
+    }
+}
+
+fn apply_failover_strategy_option(state: FailoverConninfoState, text: String) -> FailoverConninfoState {
+    if state.failed {
+        state
+    } else {
+        let strategy_raw = conninfo_option_value(text, "failover_strategy");
+        match strategy_raw {
+            Err(err) => failover_conninfo_state_failed(state.cfg, err),
+            Ok(raw_opt) => apply_failover_strategy_option_with_value(state.cfg, raw_opt),
+        }
+    }
+}
+
+fn apply_failover_strategy_option_with_value(cfg: PgFailoverConfig, raw_opt: Option[String]) -> FailoverConninfoState {
+    let has_value = match raw_opt {
+        Some(_) => true,
+        None => false,
+    };
+    if !has_value {
+        failover_conninfo_state_ok(cfg)
+    } else {
+        let strategy_text = match raw_opt {
+            Some(v) => v,
+            None => "",
+        };
+        let parsed_strategy = parse_failover_strategy(strategy_text);
+        match parsed_strategy {
+            Err(err) => failover_conninfo_state_failed(cfg, err),
+            Ok(strategy) => failover_conninfo_state_ok(set_failover_strategy(cfg, strategy)),
+        }
+    }
+}
+
+fn apply_failover_max_retries_option(state: FailoverConninfoState, text: String) -> FailoverConninfoState {
+    if state.failed {
+        state
+    } else {
+        let retries_raw = conninfo_option_value(text, "failover_max_retries");
+        match retries_raw {
+            Err(err) => failover_conninfo_state_failed(state.cfg, err),
+            Ok(raw_opt) => apply_failover_max_retries_option_with_value(state.cfg, raw_opt),
+        }
+    }
+}
+
+fn apply_failover_max_retries_option_with_value(cfg: PgFailoverConfig, raw_opt: Option[String]) -> FailoverConninfoState {
+    let has_value = match raw_opt {
+        Some(_) => true,
+        None => false,
+    };
+    if !has_value {
+        failover_conninfo_state_ok(cfg)
+    } else {
+        let retries_text = match raw_opt {
+            Some(v) => v,
+            None => "",
+        };
+        let parsed_retries = parse_non_negative_int_option("failover_max_retries", retries_text);
+        match parsed_retries {
+            Err(err) => failover_conninfo_state_failed(cfg, err),
+            Ok(retries) => failover_conninfo_state_ok(set_failover_max_retries(cfg, retries)),
+        }
+    }
+}
+
+fn apply_failover_retry_delay_option(state: FailoverConninfoState, text: String) -> FailoverConninfoState {
+    if state.failed {
+        state
+    } else {
+        let delay_raw = conninfo_option_value(text, "failover_retry_delay_ms");
+        match delay_raw {
+            Err(err) => failover_conninfo_state_failed(state.cfg, err),
+            Ok(raw_opt) => apply_failover_retry_delay_option_with_value(state.cfg, raw_opt),
+        }
+    }
+}
+
+fn apply_failover_retry_delay_option_with_value(cfg: PgFailoverConfig, raw_opt: Option[String]) -> FailoverConninfoState {
+    let has_value = match raw_opt {
+        Some(_) => true,
+        None => false,
+    };
+    if !has_value {
+        failover_conninfo_state_ok(cfg)
+    } else {
+        let delay_text = match raw_opt {
+            Some(v) => v,
+            None => "",
+        };
+        let parsed_delay = parse_non_negative_int_option("failover_retry_delay_ms", delay_text);
+        match parsed_delay {
+            Err(err) => failover_conninfo_state_failed(cfg, err),
+            Ok(delay) => failover_conninfo_state_ok(set_failover_retry_delay(cfg, delay)),
+        }
+    }
+}
+
+fn apply_failover_target_session_attributes_option(state: FailoverConninfoState, text: String) -> FailoverConninfoState {
+    if state.failed {
+        state
+    } else {
+        let target_raw = conninfo_option_value(text, "target_session_attributes");
+        match target_raw {
+            Err(err) => failover_conninfo_state_failed(state.cfg, err),
+            Ok(raw_opt) => apply_failover_target_session_attributes_option_with_value(state.cfg, raw_opt),
+        }
+    }
+}
+
+fn apply_failover_target_session_attributes_option_with_value(cfg: PgFailoverConfig, raw_opt: Option[String]) -> FailoverConninfoState {
+    let has_value = match raw_opt {
+        Some(_) => true,
+        None => false,
+    };
+    if !has_value {
+        failover_conninfo_state_ok(cfg)
+    } else {
+        let target_text = match raw_opt {
+            Some(v) => v,
+            None => "",
+        };
+        let parsed_target = parse_target_session_attributes(target_text);
+        match parsed_target {
+            Err(err) => failover_conninfo_state_failed(cfg, err),
+            Ok(target) => failover_conninfo_state_ok(set_failover_target_session_attributes(cfg, target)),
+        }
+    }
+}
+
+pub fn normalize_failover_config(config: PgFailoverConfig) -> Result[PgFailoverConfig, PgError] {
+    let normalized_base = normalize(config.base);
+    if is_error(normalized_base) {
+        Err(error_of(normalized_base, config_error("invalid configuration")))
+    } else {
+        let base_cfg = match normalized_base {
+            Ok(value) => value,
+            Err(_) => default_config(),
+        };
+        let normalized_hosts = normalize_failover_hosts(config.hosts);
+        if is_error(normalized_hosts) {
+            Err(error_of(normalized_hosts, config_error("invalid failover hosts")))
+        } else if config.max_retries_per_host < 0 {
+            Err(config_error("failover_max_retries must be >= 0"))
+        } else if config.retry_delay_ms < 0 {
+            Err(config_error("failover_retry_delay_ms must be >= 0"))
+        } else {
+            let hosts: Vec[PgFailoverHost] = match normalized_hosts {
+                Ok(value) => value,
+                Err(_) => vec.new_vec(),
+            };
+            Ok(PgFailoverConfig {
+                base: base_cfg,
+                hosts: hosts,
+                max_retries_per_host: config.max_retries_per_host,
+                retry_delay_ms: config.retry_delay_ms,
+                strategy: config.strategy,
+                target_session_attributes: config.target_session_attributes,
+            })
+        }
+    }
+}
+
+fn normalize_failover_hosts(hosts: Vec[PgFailoverHost]) -> Result[Vec[PgFailoverHost], PgError] {
+    if hosts.len == 0 {
+        Err(config_error("failover hosts must not be empty"))
+    } else {
+        let mut out: Vec[PgFailoverHost] = vec.new_vec();
+        let mut i = 0;
+        let mut failed = false;
+        let mut failure = config_error("invalid failover host entry");
+        while i < hosts.len && !failed {
+            let host = match vec.get(hosts, i) {
+                Some(v) => v,
+                None => PgFailoverHost {
+                    host: "",
+                    port: 0,
+                },
+            };
+            if string_is_empty(string.trim(host.host)) {
+                failed = true;
+                failure = config_error("failover host must not be empty");
+            } else if host.port <= 0 || host.port > 65535 {
+                failed = true;
+                failure = config_error("failover host port must be in 1..65535");
+            } else {
+                out = vec.push(out, PgFailoverHost {
+                    host: string.trim(host.host),
+                    port: host.port,
+                });
+            };
+            i = i + 1;
+        };
+        if failed {
+            Err(failure)
+        } else {
+            Ok(out)
+        }
+    }
+}
+
+pub fn parse_failover_hosts(raw: String, default_port: Int) -> Result[Vec[PgFailoverHost], PgError] {
+    let mut state = failover_host_parse_state_ok(vec.new_vec());
+    let parts = string.split(raw, ",");
+    let mut i = 0;
+    while i < parts.len && !state.failed {
+        let entry = match vec.get(parts, i) {
+            Some(v) => string.trim(v),
+            None => "",
+        };
+        state = parse_failover_hosts_entry(state, entry, default_port);
+        i = i + 1;
+    };
+    if state.failed {
+        Err(state.error)
+    } else if state.hosts.len == 0 {
+        Err(config_error("failover hosts must not be empty"))
+    } else {
+        Ok(state.hosts)
+    }
+}
+
+fn failover_host_parse_state_ok(hosts: Vec[PgFailoverHost]) -> FailoverHostParseState {
+    FailoverHostParseState {
+        hosts: hosts,
+        failed: false,
+        error: config_error(""),
+    }
+}
+
+fn failover_host_parse_state_failed(hosts: Vec[PgFailoverHost], err: PgError) -> FailoverHostParseState {
+    FailoverHostParseState {
+        hosts: hosts,
+        failed: true,
+        error: err,
+    }
+}
+
+fn parse_failover_hosts_entry(state: FailoverHostParseState, entry: String, default_port: Int) -> FailoverHostParseState {
+    if state.failed {
+        state
+    } else if string_is_empty(entry) {
+        failover_host_parse_state_failed(state.hosts, config_error("failover hosts must not include empty entries"))
+    } else {
+        let parsed = parse_uri_host_port(entry, default_port);
+        match parsed {
+            Err(err) => failover_host_parse_state_failed(state.hosts, failover_host_parse_error(entry, err)),
+            Ok(host_port) => failover_host_parse_state_ok(vec.push(state.hosts, PgFailoverHost {
+                host: host_port.host,
+                port: host_port.port,
+            })),
+        }
+    }
+}
+
+fn failover_host_parse_error(entry: String, err: PgError) -> PgError {
+    config_error(string.format(
+        "invalid failover host '{0}': {1}",
+        vec.append(vec.vec_of(entry), vec.vec_of(message(err)))
+    ))
+}
+
+pub fn parse_failover_strategy(raw: String) -> Result[PgFailoverStrategy, PgError] {
+    let normalized = string.to_lower(string.trim(raw));
+    if string_is_empty(normalized) {
+        Err(config_error("failover_strategy must not be empty"))
+    } else if string_equals(normalized, "sequential") {
+        Ok(Sequential())
+    } else if string_equals(normalized, "random") {
+        Ok(Random())
+    } else {
+        Err(config_error("failover_strategy must be one of sequential, random"))
+    }
+}
+
+pub fn parse_target_session_attributes(raw: String) -> Result[PgTargetSessionAttributes, PgError] {
+    let normalized = string.to_lower(string.trim(raw));
+    if string_is_empty(normalized) {
+        Err(config_error("target_session_attributes must not be empty"))
+    } else if string_equals(normalized, "any") {
+        Ok(Any())
+    } else if string_equals(normalized, "read-write")
+        || string_equals(normalized, "read_write")
+        || string_equals(normalized, "readwrite") {
+        Ok(ReadWrite())
+    } else if string_equals(normalized, "read-only")
+        || string_equals(normalized, "read_only")
+        || string_equals(normalized, "readonly") {
+        Ok(ReadOnly())
+    } else {
+        Err(config_error("target_session_attributes must be one of any, read-write, read-only"))
+    }
+}
+
+fn parse_non_negative_int_option(key: String, raw: String) -> Result[Int, PgError] {
+    let trimmed = string.trim(raw);
+    if string_is_empty(trimmed) {
+        Err(config_error(string.format("{0} must not be empty", vec.vec_of(key))))
+    } else {
+        let parsed = string.parse_int(trimmed);
+        match parsed {
+            Err(_) => Err(config_error(string.format("{0} must be an integer", vec.vec_of(key)))),
+            Ok(value) => if value < 0 {
+                Err(config_error(string.format("{0} must be >= 0", vec.vec_of(key))))
+            } else {
+                Ok(value)
+            },
+        }
+    }
+}
+
+fn conninfo_option_value(text: String, key: String) -> Result[Option[String], PgError] {
+    let trimmed = string.trim(text);
+    let lowered = string.to_lower(trimmed);
+    let target = string.to_lower(string.trim(key));
+    if string.starts_with(lowered, "postgres://") || string.starts_with(lowered, "postgresql://") {
+        uri_conninfo_option_value(trimmed, target)
+    } else {
+        Ok(kv_conninfo_option_value(trimmed, target))
+    }
+}
+
+fn uri_conninfo_option_value(text: String, key: String) -> Result[Option[String], PgError] {
+    let split_query = string.split_first(text, "?");
+    let query = match split_query {
+        Some(parts) => match vec.get(parts, 1) {
+            Some(v) => v,
+            None => "",
+        },
+        None => "",
+    };
+    if string_is_empty(query) {
+        Ok(None())
+    } else {
+        let pairs = string.split(query, "&");
+        let mut state = conninfo_option_lookup_state_ok(None());
+        let mut i = 0;
+        while i < pairs.len && !state.failed {
+            let pair = match vec.get(pairs, i) {
+                Some(v) => v,
+                None => "",
+            };
+            state = apply_uri_conninfo_option_pair(state, pair, key);
+            i = i + 1;
+        };
+        if state.failed {
+            Err(state.error)
+        } else {
+            Ok(state.found)
+        }
+    }
+}
+
+fn kv_conninfo_option_value(text: String, key: String) -> Option[String] {
+    let tokens = string.split(text, " ");
+    let mut found: Option[String] = None();
+    let mut i = 0;
+    while i < tokens.len {
+        let token = match vec.get(tokens, i) {
+            Some(v) => v,
+            None => "",
+        };
+        if !string_is_empty(token) {
+            found = apply_kv_conninfo_option_token(found, token, key);
+        } else {
+            found = found;
+        };
+        i = i + 1;
+    };
+    found
+}
+
+fn conninfo_option_lookup_state_ok(found: Option[String]) -> ConninfoOptionLookupState {
+    ConninfoOptionLookupState {
+        found: found,
+        failed: false,
+        error: config_error(""),
+    }
+}
+
+fn conninfo_option_lookup_state_failed(found: Option[String], err: PgError) -> ConninfoOptionLookupState {
+    ConninfoOptionLookupState {
+        found: found,
+        failed: true,
+        error: err,
+    }
+}
+
+fn apply_uri_conninfo_option_pair(state: ConninfoOptionLookupState, pair: String, key: String) -> ConninfoOptionLookupState {
+    if state.failed {
+        state
+    } else if string_is_empty(pair) {
+        state
+    } else {
+        let parsed_pair = parse_uri_query_pair(pair);
+        match parsed_pair {
+            Err(err) => conninfo_option_lookup_state_failed(state.found, err),
+            Ok(parts) => conninfo_option_lookup_state_ok(apply_uri_conninfo_option_parts(state.found, key, parts)),
+        }
+    }
+}
+
+fn apply_uri_conninfo_option_parts(found: Option[String], key: String, parts: Vec[String]) -> Option[String] {
+    let parsed_key = match vec.get(parts, 0) {
+        Some(v) => string.to_lower(string.trim(v)),
+        None => "",
+    };
+    let parsed_value = match vec.get(parts, 1) {
+        Some(v) => v,
+        None => "",
+    };
+    if string_equals(parsed_key, key) {
+        Some(parsed_value)
+    } else {
+        found
+    }
+}
+
+fn apply_kv_conninfo_option_token(found: Option[String], token: String, key: String) -> Option[String] {
+    let split = string.split_first(token, "=");
+    match split {
+        None => found,
+        Some(parts) => apply_kv_conninfo_option_parts(found, key, parts),
+    }
+}
+
+fn apply_kv_conninfo_option_parts(found: Option[String], key: String, parts: Vec[String]) -> Option[String] {
+    let parsed_key = match vec.get(parts, 0) {
+        Some(v) => string.to_lower(string.trim(v)),
+        None => "",
+    };
+    let parsed_value = match vec.get(parts, 1) {
+        Some(v) => string.trim(v),
+        None => "",
+    };
+    if string_equals(parsed_key, key) {
+        Some(parsed_value)
+    } else {
+        found
+    }
+}
+
+fn is_error[T](raw: Result[T, PgError]) -> Bool {
+    match raw {
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+fn error_of[T](raw: Result[T, PgError], fallback: PgError) -> PgError {
+    match raw {
+        Ok(_) => fallback,
+        Err(err) => err,
+    }
+}
+
 pub fn apply_env_overrides(config: PgConfig, env_vars: Vec[PgEnvVar]) -> Result[PgConfig, PgError] {
     let mut state = env_apply_state_ok(config);
     state = apply_env_key_from_vars(state, env_vars, "PGHOST");
@@ -246,6 +980,10 @@ pub fn apply_env_overrides(config: PgConfig, env_vars: Vec[PgEnvVar]) -> Result[
     state = apply_env_key_from_vars(state, env_vars, "PGPASSWORD");
     state = apply_env_key_from_vars(state, env_vars, "PGDATABASE");
     state = apply_env_key_from_vars(state, env_vars, "PGSSLMODE");
+    state = apply_env_key_from_vars(state, env_vars, "PGSSLROOTCERT");
+    state = apply_env_key_from_vars(state, env_vars, "PGSSLCERT");
+    state = apply_env_key_from_vars(state, env_vars, "PGSSLKEY");
+    state = apply_env_key_from_vars(state, env_vars, "PGSSLVERIFYHOSTNAME");
     state = apply_env_key_from_vars(state, env_vars, "PGCONNECT_TIMEOUT");
     state = apply_env_key_from_vars(state, env_vars, "PGCONNECT_TIMEOUT_MS");
     state = apply_env_key_from_vars(state, env_vars, "PGIO_TIMEOUT_MS");
@@ -403,6 +1141,30 @@ fn apply_single_env_override(cfg: PgConfig, key: String, raw_value: String) -> R
         }
     } else if string_equals(key, "PGSSLMODE") {
         apply_env_sslmode(cfg, key, raw_value)
+    } else if string_equals(key, "PGSSLROOTCERT") {
+        let parsed = parse_env_non_empty_value(key, raw_value);
+        match parsed {
+            Err(err) => Err(err),
+            Ok(path) => Ok(set_tls_cert_paths(cfg, path, cfg.tls_client_cert_path, cfg.tls_client_key_path)),
+        }
+    } else if string_equals(key, "PGSSLCERT") {
+        let parsed = parse_env_non_empty_value(key, raw_value);
+        match parsed {
+            Err(err) => Err(err),
+            Ok(path) => Ok(set_tls_cert_paths(cfg, cfg.tls_ca_cert_path, path, cfg.tls_client_key_path)),
+        }
+    } else if string_equals(key, "PGSSLKEY") {
+        let parsed = parse_env_non_empty_value(key, raw_value);
+        match parsed {
+            Err(err) => Err(err),
+            Ok(path) => Ok(set_tls_cert_paths(cfg, cfg.tls_ca_cert_path, cfg.tls_client_cert_path, path)),
+        }
+    } else if string_equals(key, "PGSSLVERIFYHOSTNAME") {
+        let parsed = parse_env_bool(key, raw_value);
+        match parsed {
+            Err(err) => Err(err),
+            Ok(value) => Ok(set_tls_hostname_verification(cfg, value)),
+        }
     } else if string_equals(key, "PGCONNECT_TIMEOUT") {
         let parsed_seconds = parse_env_positive_int_with_context(key, raw_value, "seconds");
         match parsed_seconds {
@@ -431,6 +1193,14 @@ fn parse_env_non_empty_value(key: String, raw_value: String) -> Result[String, P
         Err(env_var_error(key, "must not be empty"))
     } else {
         Ok(raw_value)
+    }
+}
+
+fn parse_env_bool(key: String, raw_value: String) -> Result[Bool, PgError] {
+    let parsed = parse_uri_bool_option(key, raw_value);
+    match parsed {
+        Ok(value) => Ok(value),
+        Err(_) => Err(env_var_error(key, "must be a boolean (true/false/1/0/yes/no/on/off)")),
     }
 }
 
@@ -494,7 +1264,7 @@ fn apply_env_sslmode(cfg: PgConfig, key: String, raw_value: String) -> Result[Pg
                 key,
                 "must be one of disable, allow, prefer, require, verify-ca, verify-full"
             )),
-            Some(values) => Ok(set_tls(cfg, values.prefer_tls, values.require_tls, values.tls_verify_server)),
+            Some(values) => Ok(set_tls_from_sslmode_flags(cfg, values)),
         }
     }
 }
@@ -886,23 +1656,50 @@ fn apply_uri_query_option(cfg: PgConfig, raw_key: String, raw_value: String) -> 
         } else {
             Ok(with_auth(cfg, cfg.user, cfg.password, raw_value))
         }
+    } else if string_equals(key, "sslrootcert")
+        || string_equals(key, "tls_ca_cert_path") {
+        if string_is_empty(string.trim(raw_value)) {
+            Err(uri_option_error(key, "must not be empty"))
+        } else {
+            Ok(set_tls_cert_paths(cfg, raw_value, cfg.tls_client_cert_path, cfg.tls_client_key_path))
+        }
+    } else if string_equals(key, "sslcert")
+        || string_equals(key, "tls_client_cert_path") {
+        if string_is_empty(string.trim(raw_value)) {
+            Err(uri_option_error(key, "must not be empty"))
+        } else {
+            Ok(set_tls_cert_paths(cfg, cfg.tls_ca_cert_path, raw_value, cfg.tls_client_key_path))
+        }
+    } else if string_equals(key, "sslkey")
+        || string_equals(key, "tls_client_key_path") {
+        if string_is_empty(string.trim(raw_value)) {
+            Err(uri_option_error(key, "must not be empty"))
+        } else {
+            Ok(set_tls_cert_paths(cfg, cfg.tls_ca_cert_path, cfg.tls_client_cert_path, raw_value))
+        }
     } else if string_equals(key, "prefer_tls") {
         let parsed = parse_uri_bool_option(key, raw_value);
         match parsed {
             Err(err) => Err(err),
-            Ok(value) => Ok(set_tls(cfg, value, cfg.require_tls, cfg.tls_verify_server)),
+            Ok(value) => Ok(set_tls_with_preserved_hostname(cfg, value, cfg.require_tls, cfg.tls_verify_server)),
         }
     } else if string_equals(key, "require_tls") {
         let parsed = parse_uri_bool_option(key, raw_value);
         match parsed {
             Err(err) => Err(err),
-            Ok(value) => Ok(set_tls(cfg, cfg.prefer_tls, value, cfg.tls_verify_server)),
+            Ok(value) => Ok(set_tls_with_preserved_hostname(cfg, cfg.prefer_tls, value, cfg.tls_verify_server)),
         }
     } else if string_equals(key, "tls_verify_server") {
         let parsed = parse_uri_bool_option(key, raw_value);
         match parsed {
             Err(err) => Err(err),
-            Ok(value) => Ok(set_tls(cfg, cfg.prefer_tls, cfg.require_tls, value)),
+            Ok(value) => Ok(set_tls_with_preserved_hostname(cfg, cfg.prefer_tls, cfg.require_tls, value)),
+        }
+    } else if string_equals(key, "tls_verify_hostname") {
+        let parsed = parse_uri_bool_option(key, raw_value);
+        match parsed {
+            Err(err) => Err(err),
+            Ok(value) => Ok(set_tls_hostname_verification(cfg, value)),
         }
     } else {
         Ok(cfg)
@@ -957,36 +1754,43 @@ fn apply_uri_sslmode(cfg: PgConfig, raw_value: String) -> Result[PgConfig, PgErr
                 "sslmode",
                 "must be one of disable, allow, prefer, require, verify-ca, verify-full"
             )),
-            Some(values) => Ok(set_tls(cfg, values.prefer_tls, values.require_tls, values.tls_verify_server)),
+            Some(values) => Ok(set_tls_from_sslmode_flags(cfg, values)),
         }
     }
 }
 
 fn sslmode_flags_from_text(mode: String) -> Option[SslModeFlags] {
     if string_equals(mode, "disable") {
-        Some(sslmode_flags(false, false, false))
+        Some(sslmode_flags(false, false, false, false))
     } else if string_equals(mode, "allow") {
-        Some(sslmode_flags(false, false, false))
+        Some(sslmode_flags(false, false, false, false))
     } else if string_equals(mode, "prefer") {
-        Some(sslmode_flags(true, false, false))
+        Some(sslmode_flags(true, false, false, false))
     } else if string_equals(mode, "require") {
-        Some(sslmode_flags(true, true, false))
+        Some(sslmode_flags(true, true, false, false))
     } else if string_equals(mode, "verify-ca")
-        || string_equals(mode, "verify_ca")
-        || string_equals(mode, "verify-full")
+        || string_equals(mode, "verify_ca") {
+        Some(sslmode_flags(true, true, true, false))
+    } else if string_equals(mode, "verify-full")
         || string_equals(mode, "verify_full") {
-        Some(sslmode_flags(true, true, true))
+        Some(sslmode_flags(true, true, true, true))
     } else {
         None()
     }
 }
 
-fn sslmode_flags(prefer_tls: Bool, require_tls: Bool, tls_verify_server: Bool) -> SslModeFlags {
+fn sslmode_flags(prefer_tls: Bool, require_tls: Bool, tls_verify_server: Bool, tls_verify_hostname: Bool) -> SslModeFlags {
     SslModeFlags {
         prefer_tls: prefer_tls,
         require_tls: require_tls,
         tls_verify_server: tls_verify_server,
+        tls_verify_hostname: tls_verify_hostname,
     }
+}
+
+fn set_tls_from_sslmode_flags(cfg: PgConfig, flags: SslModeFlags) -> PgConfig {
+    let with_tls = set_tls(cfg, flags.prefer_tls, flags.require_tls, flags.tls_verify_server);
+    set_tls_hostname_verification(with_tls, flags.tls_verify_hostname)
 }
 
 fn uri_option_error(key: String, message: String) -> PgError {
@@ -1115,6 +1919,16 @@ fn parse_bool_flag(text: String) -> Bool {
     string_equals(low, "on")
 }
 
+fn has_text(value: String) -> Bool {
+    !string_is_empty(string.trim(value))
+}
+
+fn tls_client_cert_key_pair_mismatch(cfg: PgConfig) -> Bool {
+    let has_cert = has_text(cfg.tls_client_cert_path);
+    let has_key = has_text(cfg.tls_client_key_path);
+    has_cert != has_key
+}
+
 fn apply_kv(cfg: PgConfig, parts: Vec[String]) -> PgConfig {
     let key = match vec.get(parts, 0) {
         Some(v) => string.to_lower(string.trim(v)),
@@ -1151,11 +1965,28 @@ fn apply_kv(cfg: PgConfig, parts: Vec[String]) -> PgConfig {
             Err(_) => cfg,
         }
     } else if string_equals(key, "prefer_tls") {
-        set_tls(cfg, parse_bool_flag(value), cfg.require_tls, cfg.tls_verify_server)
+        set_tls_with_preserved_hostname(cfg, parse_bool_flag(value), cfg.require_tls, cfg.tls_verify_server)
     } else if string_equals(key, "require_tls") {
-        set_tls(cfg, cfg.prefer_tls, parse_bool_flag(value), cfg.tls_verify_server)
+        set_tls_with_preserved_hostname(cfg, cfg.prefer_tls, parse_bool_flag(value), cfg.tls_verify_server)
     } else if string_equals(key, "tls_verify_server") {
-        set_tls(cfg, cfg.prefer_tls, cfg.require_tls, parse_bool_flag(value))
+        set_tls_with_preserved_hostname(cfg, cfg.prefer_tls, cfg.require_tls, parse_bool_flag(value))
+    } else if string_equals(key, "tls_verify_hostname") {
+        set_tls_hostname_verification(cfg, parse_bool_flag(value))
+    } else if string_equals(key, "sslrootcert")
+        || string_equals(key, "tls_ca_cert_path") {
+        set_tls_cert_paths(cfg, value, cfg.tls_client_cert_path, cfg.tls_client_key_path)
+    } else if string_equals(key, "sslcert")
+        || string_equals(key, "tls_client_cert_path") {
+        set_tls_cert_paths(cfg, cfg.tls_ca_cert_path, value, cfg.tls_client_key_path)
+    } else if string_equals(key, "sslkey")
+        || string_equals(key, "tls_client_key_path") {
+        set_tls_cert_paths(cfg, cfg.tls_ca_cert_path, cfg.tls_client_cert_path, value)
+    } else if string_equals(key, "sslmode") {
+        let flags = sslmode_flags_from_text(string.to_lower(value));
+        match flags {
+            Some(v) => set_tls_from_sslmode_flags(cfg, v),
+            None => cfg,
+        }
     } else {
         cfg
     }

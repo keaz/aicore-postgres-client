@@ -1,0 +1,253 @@
+name: Integration Matrix
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "aic.toml"
+      - "build.json"
+      - "docker/postgres.compose.yml"
+      - "scripts/test-integration.sh"
+      - "scripts/test-integration-matrix.sh"
+      - "src/**"
+      - "tests/**"
+      - ".github/workflows/integration-matrix.yml"
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: integration-matrix-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-aic-cli:
+    name: Build AIC CLI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout AIC compiler source
+        uses: actions/checkout@v4
+        with:
+          repository: keaz/aicore
+          path: aicore
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: aicore
+
+      - name: Build AIC CLI
+        working-directory: aicore
+        run: cargo build --locked --release --bin aic
+
+      - name: Upload AIC CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aic-cli-linux
+          path: aicore/target/release/aic
+          if-no-files-found: error
+
+  unit-gate:
+    name: Unit Gate
+    runs-on: ubuntu-latest
+    needs: build-aic-cli
+    steps:
+      - name: Checkout postgres-client
+        uses: actions/checkout@v4
+
+      - name: Download AIC CLI
+        uses: actions/download-artifact@v4
+        with:
+          name: aic-cli-linux
+          path: .tmp/aic-cli
+
+      - name: Install AIC CLI
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 .tmp/aic-cli/aic "$HOME/.local/bin/aic"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          aic --version
+
+      - name: Run unit tests
+        run: aic test tests/unit
+
+  integration-gating-matrix:
+    name: Integration Matrix (${{ matrix.scenario }})
+    runs-on: ubuntu-latest
+    needs:
+      - build-aic-cli
+      - unit-gate
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - scenario: pg14-authscram-sha-256-tlsdisable-finone
+            pg_version: "14"
+            auth_mode: scram-sha-256
+            tls_mode: disable
+            failure_mode: none
+          - scenario: pg15-authmd5-tlsdisable-finone
+            pg_version: "15"
+            auth_mode: md5
+            tls_mode: disable
+            failure_mode: none
+          - scenario: pg16-authscram-sha-256-tlsdisable-firestart-before-tests
+            pg_version: "16"
+            auth_mode: scram-sha-256
+            tls_mode: disable
+            failure_mode: restart-before-tests
+          - scenario: pg16-authmd5-tlsdisable-fipause-before-tests
+            pg_version: "16"
+            auth_mode: md5
+            tls_mode: disable
+            failure_mode: pause-before-tests
+    steps:
+      - name: Checkout postgres-client
+        uses: actions/checkout@v4
+
+      - name: Download AIC CLI
+        uses: actions/download-artifact@v4
+        with:
+          name: aic-cli-linux
+          path: .tmp/aic-cli
+
+      - name: Install AIC CLI
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 .tmp/aic-cli/aic "$HOME/.local/bin/aic"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          aic --version
+
+      - name: Dry-run scenario selection
+        run: |
+          scripts/test-integration-matrix.sh \
+            --versions "${{ matrix.pg_version }}" \
+            --auth-modes "${{ matrix.auth_mode }}" \
+            --tls-modes "${{ matrix.tls_mode }}" \
+            --failure-modes "${{ matrix.failure_mode }}" \
+            --scenario "${{ matrix.scenario }}" \
+            --dry-run
+
+      - name: Run integration scenario
+        run: |
+          scripts/test-integration-matrix.sh \
+            --versions "${{ matrix.pg_version }}" \
+            --auth-modes "${{ matrix.auth_mode }}" \
+            --tls-modes "${{ matrix.tls_mode }}" \
+            --failure-modes "${{ matrix.failure_mode }}" \
+            --scenario "${{ matrix.scenario }}" \
+            --skip-unit \
+            --fail-on-skip \
+            --report-file ".tmp/integration-matrix/${{ matrix.scenario }}.csv"
+
+      - name: Upload scenario diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-matrix-${{ matrix.scenario }}
+          path: .tmp/integration-matrix
+          if-no-files-found: ignore
+
+  integration-tls-pcfg003:
+    name: Integration TLS Gate (PCFG-003)
+    runs-on: ubuntu-latest
+    needs:
+      - build-aic-cli
+      - unit-gate
+    timeout-minutes: 30
+    steps:
+      - name: Checkout postgres-client
+        uses: actions/checkout@v4
+
+      - name: Download AIC CLI
+        uses: actions/download-artifact@v4
+        with:
+          name: aic-cli-linux
+          path: .tmp/aic-cli
+
+      - name: Install AIC CLI
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 .tmp/aic-cli/aic "$HOME/.local/bin/aic"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          aic --version
+
+      - name: Run TLS live parity suite
+        run: scripts/tls/run-pcfg-003-live.sh
+
+      - name: Upload TLS diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-tls-pcfg003
+          path: tests/integration/.aic-replay
+          if-no-files-found: ignore
+
+  integration-extended-hooks:
+    name: Integration Extended Hooks (optional)
+    runs-on: ubuntu-latest
+    needs:
+      - build-aic-cli
+      - unit-gate
+    if: vars.AIC_MATRIX_TLS_SETUP_HOOK_CMD != '' && vars.AIC_MATRIX_FAILURE_HOOK_CMD != ''
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: pg17-authscram-sha-256-tlsrequire-ficustom
+            pg_version: "17"
+            auth_mode: scram-sha-256
+            tls_mode: require
+            failure_mode: custom
+          - scenario: pg17-authscram-sha-256-tlsverify-full-finone
+            pg_version: "17"
+            auth_mode: scram-sha-256
+            tls_mode: verify-full
+            failure_mode: none
+    steps:
+      - name: Checkout postgres-client
+        uses: actions/checkout@v4
+
+      - name: Download AIC CLI
+        uses: actions/download-artifact@v4
+        with:
+          name: aic-cli-linux
+          path: .tmp/aic-cli
+
+      - name: Install AIC CLI
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 .tmp/aic-cli/aic "$HOME/.local/bin/aic"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          aic --version
+
+      - name: Run extended integration scenario
+        env:
+          MATRIX_TLS_SETUP_HOOK_CMD: ${{ vars.AIC_MATRIX_TLS_SETUP_HOOK_CMD }}
+          MATRIX_FAILURE_HOOK_CMD: ${{ vars.AIC_MATRIX_FAILURE_HOOK_CMD }}
+        run: |
+          scripts/test-integration-matrix.sh \
+            --versions "${{ matrix.pg_version }}" \
+            --auth-modes "${{ matrix.auth_mode }}" \
+            --tls-modes "${{ matrix.tls_mode }}" \
+            --failure-modes "${{ matrix.failure_mode }}" \
+            --scenario "${{ matrix.scenario }}" \
+            --skip-unit \
+            --fail-on-skip \
+            --report-file ".tmp/integration-matrix/${{ matrix.scenario }}.csv"
+
+      - name: Upload extended diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-matrix-extended-${{ matrix.scenario }}
+          path: .tmp/integration-matrix
+          if-no-files-found: ignore

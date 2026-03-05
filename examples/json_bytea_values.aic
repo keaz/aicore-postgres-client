@@ -1,0 +1,140 @@
+module pg.examples.json_bytea_values;
+
+import std.bytes;
+import std.io;
+import std.string;
+import std.tls;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    test_client(cfg)
+}
+
+fn panic_typed(err: PgError, client: PgClient) -> PgTypedQueryOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgTypedQueryOutcome {
+        client: client,
+        result: empty_typed_result(),
+    }
+}
+
+fn panic_client(err: PgError, client: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    client
+}
+
+fn test_client(cfg: PgConfig) -> PgClient effects { net, time, rand } capabilities { net, time, rand } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(_) => PgClient {
+            stream: byte_stream_from_tcp(0),
+            config: cfg,
+            backend_pid: 0,
+            backend_key: 0,
+            txn_status: 73,
+            parameters: vec.new_vec(),
+            type_hints: empty_type_hints(),
+            extension_codecs: empty_extension_codecs(),
+            closed: true,
+        },
+    }
+}
+
+fn first_row(result: PgTypedResult) -> PgTypedRow {
+    match typed_result_row_at(result, 0) {
+        Ok(row) => row,
+        Err(_) => empty_typed_row(),
+    }
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_prepare(client: PgClient, statement_name: String, sql: String) -> PgPrepareOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match prepare(client, statement_name, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_prepare(err, client, statement_name),
+    }
+}
+
+fn must_execute_prepared_typed_rows(client: PgClient, statement_name: String, params: Vec[PgParam]) -> PgTypedQueryOutcome effects { io, net, time } capabilities { io, net, time } {
+    match execute_prepared_typed_result(client, statement_name, params) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_typed(err, client),
+    }
+}
+
+fn must_client(raw: Result[PgClient, PgError], fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    match raw {
+        Ok(client) => client,
+        Err(err) => panic_client(err, fallback),
+    }
+}
+
+fn panic_prepare(err: PgError, client: PgClient, statement_name: String) -> PgPrepareOutcome effects { io } capabilities { io } {
+    panic(message(err));
+    PgPrepareOutcome {
+        client: client,
+        statement: empty_prepared_statement(statement_name),
+    }
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+
+    let prepared = must_prepare(
+        client,
+        "json_bytea_demo",
+        "SELECT $1::bytea AS payload_bytea, $2::json AS payload_json, $3::jsonb AS payload_jsonb"
+    );
+    client = prepared.client;
+
+    let mut params: Vec[PgParam] = vec.new_vec();
+    params = vec.push(params, ParamBytes(bytes.from_string("hello-bytes")));
+    params = vec.push(params, ParamJson("{\"demo\":true}"));
+    params = vec.push(params, ParamJsonb("{\"count\":2}"));
+
+    let executed = must_execute_prepared_typed_rows(client, "json_bytea_demo", params);
+    client = executed.client;
+
+    let row = first_row(executed.result);
+    let bytea_text = match typed_row_get_bytes(row, 0) {
+        Ok(value) => bytes.to_string_lossy(value),
+        Err(err) => err,
+    };
+    let json_text = match typed_row_get_json(row, 1) {
+        Ok(value) => value,
+        Err(err) => err,
+    };
+    let jsonb_text = match typed_row_get_jsonb(row, 2) {
+        Ok(value) => value,
+        Err(err) => err,
+    };
+
+    println_str(string.format("bytea={0}", vec.vec_of(bytea_text)));
+    println_str(string.format("json={0}", vec.vec_of(json_text)));
+    println_str(string.format("jsonb={0}", vec.vec_of(jsonb_text)));
+
+    client = must_client(close_prepared(client, "json_bytea_demo"), client);
+    client = must_client(close(client), client);
+    let _closed_ok = client.closed;
+
+    0
+}

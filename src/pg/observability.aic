@@ -1,0 +1,488 @@
+module pg.observability;
+
+import std.bytes;
+import std.string;
+import std.vec;
+import pg.client;
+import pg.errors;
+
+pub struct PgStructuredLogEvent {
+    pub schema_version: Int,
+    pub event_index: Int,
+    pub event_name: String,
+    pub event_family: String,
+    pub sql_operation: String,
+    pub sql_redacted: String,
+    pub sql_param_count: Int,
+    pub latency_ms: Int,
+    pub success: Bool,
+    pub bytes: Int,
+    pub cumulative_bytes_sent: Int,
+    pub cumulative_bytes_received: Int,
+    pub sqlstate: String,
+    pub notice_severity: String,
+    pub notice_message: String,
+    pub retry_hint: String,
+    pub retryable: Bool,
+}
+
+pub struct PgStructuredLogBatch {
+    pub schema_version: Int,
+    pub total_bytes_sent: Int,
+    pub total_bytes_received: Int,
+    pub events: Vec[PgStructuredLogEvent],
+}
+
+fn obs_concat2(left: String, right: String) -> String {
+    string.format("{0}{1}", vec.append(vec.vec_of(left), vec.vec_of(right)))
+}
+
+fn empty_structured_events() -> Vec[PgStructuredLogEvent] {
+    let values: Vec[PgStructuredLogEvent] = vec.new_vec();
+    values
+}
+
+fn empty_hook_event() -> PgHookEvent {
+    PgHookEvent {
+        kind: QueryStart(),
+        sql: "",
+        latency_ms: 0,
+        success: false,
+        bytes: 0,
+        notice: empty_server_error(),
+        retry_hint: NotRetryable(),
+        retryable: false,
+    }
+}
+
+fn normalize_non_negative(value: Int) -> Int {
+    if value < 0 {
+        0
+    } else {
+        value
+    }
+}
+
+fn u8_from_int(value: Int) -> UInt8 {
+    if value <= 0 {
+        let out: UInt8 = 0;
+        out
+    } else {
+        let mut out: UInt8 = 0;
+        let mut remaining = value;
+        let one: UInt8 = 1;
+        let max: UInt8 = 255;
+        while remaining > 0 && out < max {
+            out = out + one;
+            remaining = remaining - 1;
+        };
+        out
+    }
+}
+
+fn int_from_u8(value: UInt8) -> Int {
+    let mut out = 0;
+    let mut current: UInt8 = 0;
+    let one: UInt8 = 1;
+    while current < value {
+        current = current + one;
+        out = out + 1;
+    };
+    out
+}
+
+fn bool_to_json(value: Bool) -> String {
+    if value {
+        "true"
+    } else {
+        "false"
+    }
+}
+
+fn is_ascii_digit(value: Int) -> Bool {
+    value >= 48 && value <= 57
+}
+
+fn is_sql_whitespace(value: Int) -> Bool {
+    value == 32 || value == 9 || value == 10 || value == 13
+}
+
+fn bytes_to_string_or_empty(raw: Vec[UInt8]) -> String {
+    match bytes.from_byte_values(raw) {
+        Ok(value) => bytes.to_string_lossy(value),
+        Err(_) => "",
+    }
+}
+
+fn push_escaped_byte(out: Vec[UInt8], first: UInt8, second: UInt8) -> Vec[UInt8] {
+    vec.append(out, vec.append(vec.vec_of(first), vec.vec_of(second)))
+}
+
+fn json_escape(value: String) -> String {
+    let raw = bytes.to_byte_values(bytes.from_string(value));
+    let mut out: Vec[UInt8] = vec.new_vec();
+    let b0 = u8_from_int(0);
+    let quote = 34;
+    let backslash = 92;
+    let newline = 10;
+    let carriage_return = 13;
+    let tab = 9;
+    let control_limit = 32;
+    let qmark = u8_from_int(63);
+    let escaped_newline = u8_from_int(110);
+    let escaped_carriage_return = u8_from_int(114);
+    let escaped_tab = u8_from_int(116);
+    let mut i = 0;
+    while i < raw.len {
+        let b_raw: UInt8 = match vec.get(raw, i) {
+            Some(v) => v,
+            None => b0,
+        };
+        let b = int_from_u8(b_raw);
+        if b == quote {
+            out = push_escaped_byte(out, u8_from_int(backslash), u8_from_int(quote));
+        } else if b == backslash {
+            out = push_escaped_byte(out, u8_from_int(backslash), u8_from_int(backslash));
+        } else if b == newline {
+            out = push_escaped_byte(out, u8_from_int(backslash), escaped_newline);
+        } else if b == carriage_return {
+            out = push_escaped_byte(out, u8_from_int(backslash), escaped_carriage_return);
+        } else if b == tab {
+            out = push_escaped_byte(out, u8_from_int(backslash), escaped_tab);
+        } else if b < control_limit {
+            out = vec.push(out, qmark);
+        } else {
+            out = vec.push(out, b_raw);
+        };
+        i = i + 1;
+    };
+    bytes_to_string_or_empty(out)
+}
+
+pub fn hook_event_kind_name(kind: PgHookEventKind) -> String {
+    match kind {
+        QueryStart() => "query_start",
+        QueryEnd() => "query_end",
+        NoticeObserved() => "notice_observed",
+        BytesSent() => "bytes_sent",
+        BytesReceived() => "bytes_received",
+        RetryHint() => "retry_hint",
+    }
+}
+
+pub fn hook_event_family(kind: PgHookEventKind) -> String {
+    match kind {
+        QueryStart() => "query_lifecycle",
+        QueryEnd() => "query_lifecycle",
+        NoticeObserved() => "notice",
+        BytesSent() => "bytes",
+        BytesReceived() => "bytes",
+        RetryHint() => "retry_hint",
+    }
+}
+
+pub fn retry_hint_name(hint: PgRetryHint) -> String {
+    match hint {
+        NotRetryable() => "not_retryable",
+        TransportTimeout() => "transport_timeout",
+        ConnectionException() => "connection_exception",
+        TransactionRollback() => "transaction_rollback",
+        SerializationFailure() => "serialization_failure",
+        DeadlockDetected() => "deadlock_detected",
+        StatementCompletionUnknown() => "statement_completion_unknown",
+        LockNotAvailable() => "lock_not_available",
+        TooManyConnections() => "too_many_connections",
+        AdminShutdown() => "admin_shutdown",
+        CrashShutdown() => "crash_shutdown",
+        CannotConnectNow() => "cannot_connect_now",
+    }
+}
+
+pub fn count_sql_positional_params(sql: String) -> Int {
+    let raw = bytes.to_byte_values(bytes.from_string(sql));
+    let b0 = u8_from_int(0);
+    let dollar = 36;
+    let mut count = 0;
+    let mut i = 0;
+    while i < raw.len {
+        let b_raw: UInt8 = match vec.get(raw, i) {
+            Some(v) => v,
+            None => b0,
+        };
+        let b = int_from_u8(b_raw);
+        if b == dollar {
+            let mut j = i + 1;
+            let mut has_digits = false;
+            while j < raw.len {
+                let next_b: UInt8 = match vec.get(raw, j) {
+                    Some(v) => v,
+                    None => b0,
+                };
+                if is_ascii_digit(int_from_u8(next_b)) {
+                    has_digits = true;
+                    j = j + 1;
+                } else {
+                    j = j;
+                    break;
+                }
+            };
+            if has_digits {
+                count = count + 1;
+                i = j;
+            } else {
+                i = i + 1;
+            }
+        } else {
+            i = i + 1;
+        }
+    };
+    count
+}
+
+pub fn sql_operation_name(sql: String) -> String {
+    let raw = bytes.to_byte_values(bytes.from_string(string.trim(sql)));
+    let b0 = u8_from_int(0);
+    let mut token: Vec[UInt8] = vec.new_vec();
+    let mut started = false;
+    let mut i = 0;
+    while i < raw.len {
+        let b_raw: UInt8 = match vec.get(raw, i) {
+            Some(v) => v,
+            None => b0,
+        };
+        let b = int_from_u8(b_raw);
+        if !started && is_sql_whitespace(b) {
+            token = token;
+        } else if started && is_sql_whitespace(b) {
+            i = raw.len;
+        } else {
+            started = true;
+            token = vec.push(token, b_raw);
+        };
+        i = i + 1;
+    };
+    let operation = string.to_lower(bytes_to_string_or_empty(token));
+    if string.len(operation) == 0 {
+        "unknown"
+    } else {
+        operation
+    }
+}
+
+pub fn redact_sql_for_logs(sql: String) -> String {
+    let raw = bytes.to_byte_values(bytes.from_string(sql));
+    let b0 = u8_from_int(0);
+    let quote_single = 39;
+    let quote_double = 34;
+    let qmark = u8_from_int(63);
+    let mut out: Vec[UInt8] = vec.new_vec();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    while i < raw.len {
+        let b_raw: UInt8 = match vec.get(raw, i) {
+            Some(v) => v,
+            None => b0,
+        };
+        let b = int_from_u8(b_raw);
+        if in_single {
+            if b == quote_single {
+                out = vec.push(out, b_raw);
+                in_single = false;
+            } else {
+                out = vec.push(out, qmark);
+            }
+        } else if in_double {
+            if b == quote_double {
+                out = vec.push(out, b_raw);
+                in_double = false;
+            } else {
+                out = vec.push(out, qmark);
+            }
+        } else if b == quote_single {
+            out = vec.push(out, b_raw);
+            in_single = true;
+        } else if b == quote_double {
+            out = vec.push(out, b_raw);
+            in_double = true;
+        } else if is_ascii_digit(b) {
+            out = vec.push(out, qmark);
+        } else {
+            out = vec.push(out, b_raw);
+        };
+        i = i + 1;
+    };
+    bytes_to_string_or_empty(out)
+}
+
+fn kind_is_notice(kind: PgHookEventKind) -> Bool {
+    match kind {
+        NoticeObserved() => true,
+        _ => false,
+    }
+}
+
+fn kind_is_bytes_sent(kind: PgHookEventKind) -> Bool {
+    match kind {
+        BytesSent() => true,
+        _ => false,
+    }
+}
+
+fn kind_is_bytes_received(kind: PgHookEventKind) -> Bool {
+    match kind {
+        BytesReceived() => true,
+        _ => false,
+    }
+}
+
+pub fn hook_event_to_structured_log_event(
+    event: PgHookEvent,
+    event_index: Int,
+    cumulative_bytes_sent: Int,
+    cumulative_bytes_received: Int,
+) -> PgStructuredLogEvent {
+    let kind = event.kind;
+    let has_notice = kind_is_notice(kind);
+    PgStructuredLogEvent {
+        schema_version: 1,
+        event_index: normalize_non_negative(event_index),
+        event_name: hook_event_kind_name(kind),
+        event_family: hook_event_family(kind),
+        sql_operation: sql_operation_name(event.sql),
+        sql_redacted: redact_sql_for_logs(event.sql),
+        sql_param_count: count_sql_positional_params(event.sql),
+        latency_ms: normalize_non_negative(event.latency_ms),
+        success: event.success,
+        bytes: normalize_non_negative(event.bytes),
+        cumulative_bytes_sent: normalize_non_negative(cumulative_bytes_sent),
+        cumulative_bytes_received: normalize_non_negative(cumulative_bytes_received),
+        sqlstate: if has_notice { event.notice.code } else { "" },
+        notice_severity: if has_notice { event.notice.severity } else { "" },
+        notice_message: if has_notice { event.notice.message } else { "" },
+        retry_hint: retry_hint_name(event.retry_hint),
+        retryable: event.retryable,
+    }
+}
+
+pub fn structured_log_batch_from_hooks(hooks: PgQueryHooks) -> PgStructuredLogBatch {
+    let mut out = empty_structured_events();
+    let mut cumulative_sent = 0;
+    let mut cumulative_received = 0;
+    let mut i = 0;
+    while i < hooks.events.len {
+        let event = match vec.get(hooks.events, i) {
+            Some(v) => v,
+            None => empty_hook_event(),
+        };
+        let normalized_bytes = normalize_non_negative(event.bytes);
+        if kind_is_bytes_sent(event.kind) {
+            cumulative_sent = cumulative_sent + normalized_bytes;
+        } else if kind_is_bytes_received(event.kind) {
+            cumulative_received = cumulative_received + normalized_bytes;
+        } else {
+            cumulative_sent = cumulative_sent;
+        };
+        out = vec.push(out, hook_event_to_structured_log_event(event, i, cumulative_sent, cumulative_received));
+        i = i + 1;
+    };
+    let hooks_total_sent = normalize_non_negative(hooks.total_bytes_sent);
+    let hooks_total_received = normalize_non_negative(hooks.total_bytes_received);
+    let final_sent = if hooks_total_sent > cumulative_sent { hooks_total_sent } else { cumulative_sent };
+    let final_received = if hooks_total_received > cumulative_received { hooks_total_received } else { cumulative_received };
+    PgStructuredLogBatch {
+        schema_version: 1,
+        total_bytes_sent: final_sent,
+        total_bytes_received: final_received,
+        events: out,
+    }
+}
+
+fn json_string_field(name: String, value: String) -> String {
+    obs_concat2(
+        obs_concat2(
+            obs_concat2(
+                obs_concat2("\"", json_escape(name)),
+                "\":\"",
+            ),
+            json_escape(value),
+        ),
+        "\"",
+    )
+}
+
+fn json_int_field(name: String, value: Int) -> String {
+    obs_concat2(
+        obs_concat2(
+            obs_concat2("\"", json_escape(name)),
+            "\":",
+        ),
+        string.int_to_string(value),
+    )
+}
+
+fn json_bool_field(name: String, value: Bool) -> String {
+    obs_concat2(
+        obs_concat2(
+            obs_concat2("\"", json_escape(name)),
+            "\":",
+        ),
+        bool_to_json(value),
+    )
+}
+
+pub fn structured_log_event_to_json(event: PgStructuredLogEvent) -> String {
+    let mut out = "{";
+    out = obs_concat2(out, json_int_field("schema_version", event.schema_version));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_int_field("event_index", event.event_index));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_string_field("event_name", event.event_name));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_string_field("event_family", event.event_family));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_string_field("sql_operation", event.sql_operation));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_string_field("sql_redacted", event.sql_redacted));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_int_field("sql_param_count", event.sql_param_count));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_int_field("latency_ms", event.latency_ms));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_bool_field("success", event.success));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_int_field("bytes", event.bytes));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_int_field("cumulative_bytes_sent", event.cumulative_bytes_sent));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_int_field("cumulative_bytes_received", event.cumulative_bytes_received));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_string_field("sqlstate", event.sqlstate));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_string_field("notice_severity", event.notice_severity));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_string_field("notice_message", event.notice_message));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_string_field("retry_hint", event.retry_hint));
+    out = obs_concat2(out, ",");
+    out = obs_concat2(out, json_bool_field("retryable", event.retryable));
+    obs_concat2(out, "}")
+}
+
+pub fn structured_log_batch_to_json_lines(batch: PgStructuredLogBatch) -> Vec[String] {
+    let mut out: Vec[String] = vec.new_vec();
+    let mut i = 0;
+    while i < batch.events.len {
+        let event = match vec.get(batch.events, i) {
+            Some(v) => v,
+            None => hook_event_to_structured_log_event(empty_hook_event(), i, 0, 0),
+        };
+        out = vec.push(out, structured_log_event_to_json(event));
+        i = i + 1;
+    };
+    out
+}
+
+pub fn structured_log_json_lines_from_hooks(hooks: PgQueryHooks) -> Vec[String] {
+    structured_log_batch_to_json_lines(structured_log_batch_from_hooks(hooks))
+}

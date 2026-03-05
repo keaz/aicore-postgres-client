@@ -44,6 +44,22 @@ Policy helper APIs:
 
 Backwards compatibility is preserved: existing typed decode behavior and all typed getters remain unchanged.
 
+## Outbound UDT Param Identity (PTYPE-021)
+
+Typed prepare inference for user-defined enum/domain/composite params now supports explicit outbound type identity:
+- New constructors:
+  - `param_enum_typed(label, type_oid, type_name)`
+  - `param_domain_typed(text, type_oid, type_name, domain_base_oid)`
+  - `param_composite_typed(fields, type_oid, type_name)`
+- These carry stable type identity into `prepare_with_params` / `prepare_with_param_hints` OID inference, so common polymorphic SQL paths no longer require inline casts or manual hint vectors.
+- Existing API remains backward compatible:
+  - `ParamEnum`, `ParamDomain`, `ParamComposite` still work exactly as before.
+  - Legacy variants continue to infer unresolved OID (`0`) when no explicit hint is provided.
+- Non-positive identity OIDs (`<= 0`) are normalized to unresolved (`0`) at inference time.
+- Live regression coverage focuses on deterministic prepare behavior:
+  - Legacy unresolved polymorphic prepare failure.
+  - Typed prepare success without manual casts/hint vectors.
+
 ## Regression Gate
 
 Coverage is gated by:
@@ -57,5 +73,8 @@ Coverage is gated by:
 - `tests/unit/core_tests.aic::test_ptype_022_decode_origin_classifies_builtin_extension_and_fallback`
 - `tests/unit/core_tests.aic::test_ptype_022_strict_policy_detects_and_blocks_fallback_values`
 - `tests/unit/core_tests.aic::test_ptype_022_strict_policy_success_and_failure_paths`
+- `tests/unit/core_tests.aic::test_ptype_021_udt_param_type_identity_infers_prepare_oids_without_manual_hints`
+- `tests/unit/core_tests.aic::test_ptype_021_udt_param_type_identity_null_and_invalid_fallback_paths`
+- `tests/integration/ptype_021_live_tests.aic::test_live_ptype_021_udt_param_identity_stabilizes_prepare_without_casts_or_hints`
 
 Any change to supported OIDs or format behavior must update both this file and those tests.

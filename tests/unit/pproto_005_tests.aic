@@ -1,0 +1,122 @@
+module pg.tests.unit.pproto_005;
+
+import std.string;
+import std.tls;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn cache_entry_at(cache: PgPreparedStatementCache, index: Int) -> PgPreparedStatementCacheEntry {
+    match vec.get(cache.entries, index) {
+        Some(v) => v,
+        None => PgPreparedStatementCacheEntry {
+            key: "",
+            statement_name: "",
+        },
+    }
+}
+
+fn key_for(sql: String, oids: Vec[Int]) -> String {
+    prepared_statement_cache_key(sql, oids)
+}
+
+fn stub_client(closed: Bool) -> PgClient {
+    let parameters: Vec[PgParameterStatus] = vec.new_vec();
+    PgClient {
+        stream: byte_stream_from_tcp(0),
+        config: default_config(),
+        backend_pid: 7001,
+        backend_key: 8002,
+        txn_status: 73,
+        parameters: parameters,
+        type_hints: empty_type_hints(),
+        extension_codecs: empty_extension_codecs(),
+        closed: closed,
+    }
+}
+
+#[test]
+fn test_pproto_005_cache_controls_support_on_off_and_size() -> () {
+    let disabled = prepared_statement_cache_disabled();
+    assert(!disabled.enabled);
+    assert(disabled.max_entries == 0);
+    assert(disabled.entries.len == 0);
+
+    let zero = prepared_statement_cache_with_size(0);
+    assert(!zero.enabled);
+    assert(zero.max_entries == 0);
+
+    let sized = prepared_statement_cache_with_size(3);
+    assert(sized.enabled);
+    assert(sized.max_entries == 3);
+    assert(sized.next_statement_id == 1);
+    assert(sized.entries.len == 0);
+}
+
+#[test]
+fn test_pproto_005_cache_key_is_deterministic_for_sql_and_param_signature() -> () {
+    let key_a = key_for("SELECT $1", vec.vec_of(23));
+    let key_b = key_for("SELECT $1", vec.vec_of(23));
+    let key_c = key_for("SELECT $1", vec.vec_of(25));
+    let key_d = key_for("SELECT $1,$2", vec.append(vec.vec_of(23), vec.vec_of(25)));
+
+    assert(string_equals(key_a, key_b));
+    assert(!string_equals(key_a, key_c));
+    assert(!string_equals(key_a, key_d));
+}
+
+#[test]
+fn test_pproto_005_cache_hit_miss_and_lru_touch_order() -> () {
+    let cache0 = prepared_statement_cache_with_size(2);
+
+    let store1 = prepared_statement_cache_store(cache0, key_for("SELECT $1", vec.vec_of(23)), "stmt_a");
+    let store2 = prepared_statement_cache_store(store1.cache, key_for("SELECT $1", vec.vec_of(25)), "stmt_b");
+
+    let miss = prepared_statement_cache_lookup(store2.cache, key_for("SELECT $1", vec.vec_of(999)));
+    assert(!miss.hit);
+
+    let hit = prepared_statement_cache_lookup(store2.cache, key_for("SELECT $1", vec.vec_of(23)));
+    assert(hit.hit);
+    assert(string_equals(hit.statement_name, "stmt_a"));
+
+    let first = cache_entry_at(hit.cache, 0);
+    let second = cache_entry_at(hit.cache, 1);
+    assert(string_equals(first.statement_name, "stmt_b"));
+    assert(string_equals(second.statement_name, "stmt_a"));
+}
+
+#[test]
+fn test_pproto_005_cache_eviction_returns_statement_name_and_keeps_lru() -> () {
+    let cache0 = prepared_statement_cache_with_size(2);
+    let store1 = prepared_statement_cache_store(cache0, key_for("SELECT $1", vec.vec_of(23)), "stmt_a");
+    let store2 = prepared_statement_cache_store(store1.cache, key_for("SELECT $1", vec.vec_of(25)), "stmt_b");
+    let store3 = prepared_statement_cache_store(store2.cache, key_for("SELECT $1", vec.vec_of(20)), "stmt_c");
+
+    let evicted_is_a = match store3.evicted_statement_name {
+        Some(value) => string_equals(value, "stmt_a"),
+        None => false,
+    };
+    assert(evicted_is_a);
+
+    let first = cache_entry_at(store3.cache, 0);
+    let second = cache_entry_at(store3.cache, 1);
+    assert(store3.cache.entries.len == 2);
+    assert(string_equals(first.statement_name, "stmt_b"));
+    assert(string_equals(second.statement_name, "stmt_c"));
+}
+
+#[test]
+fn test_pproto_005_close_failure_path_returns_fallback_client_safely() -> () {
+    let preserved = prepared_statement_cache_apply_close_result(stub_client(false), Err(Closed()));
+    assert(!preserved.closed);
+    assert(preserved.backend_pid == 7001);
+
+    let replaced = prepared_statement_cache_apply_close_result(stub_client(false), Ok(stub_client(true)));
+    assert(replaced.closed);
+}

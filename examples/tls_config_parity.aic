@@ -1,0 +1,128 @@
+module pg.examples.tls_config_parity;
+
+import std.io;
+import std.string;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.test_support;
+import pg.types;
+
+fn tls_ca_path() -> String {
+    "docker/tls/certs/ca.crt"
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn sslmode_uri(host: String, sslmode: String, include_ca: Bool) -> String {
+    let base = string.format(
+        "postgresql://aic:aicpass@{0}:55442/aicdb?sslmode={1}&connect_timeout_ms=5000&io_timeout_ms=5000",
+        vec.append(vec.vec_of(host), vec.vec_of(sslmode))
+    );
+    if include_ca {
+        string.format("{0}&sslrootcert={1}", vec.append(vec.vec_of(base), vec.vec_of(tls_ca_path())))
+    } else {
+        base
+    }
+}
+
+fn panic_config(err: PgError, uri: String) -> PgConfig effects { io } capabilities { io } {
+    panic(string.format(
+        "tls example failed to parse URI '{0}': {1}",
+        vec.append(vec.vec_of(uri), vec.vec_of(message(err)))
+    ));
+    default_config()
+}
+
+fn tls_mode_config(host: String, sslmode: String, include_ca: Bool) -> PgConfig effects { io } capabilities { io } {
+    let uri = sslmode_uri(host, sslmode, include_ca);
+    match parse_uri_conninfo(uri) {
+        Ok(cfg) => cfg,
+        Err(err) => panic_config(err, uri),
+    }
+}
+
+fn panic_client(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    test_support.must_connect_cfg(cfg)
+}
+
+fn must_close(client: PgClient, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match close(client) {
+        Ok(next) => next,
+        Err(err) => panic_client(err, cfg),
+    }
+}
+
+fn empty_row_values() -> Vec[Option[String]] {
+    let values: Vec[Option[String]] = vec.new_vec();
+    values
+}
+
+fn first_cell_text(result: PgResult) -> String {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: empty_row_values() },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    match cell {
+        Some(v) => v,
+        None => "",
+    }
+}
+
+fn assert_tls_active(client: PgClient, cfg: PgConfig, mode: String) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let sql = "SELECT COALESCE((SELECT CASE WHEN ssl THEN 't' ELSE 'f' END FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'f')";
+    let checked = test_support.must_query_cfg(client, sql, cfg);
+    if string_equals(first_cell_text(checked.result), "t") {
+        checked.client
+    } else {
+        panic(string.format("tls example expected mode={0} to run over TLS", vec.vec_of(mode)));
+        checked.client
+    }
+}
+
+fn run_expect_success(mode: String, cfg: PgConfig) -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let mut client = test_support.must_connect_cfg(cfg);
+    client = assert_tls_active(client, cfg, mode);
+    client = must_close(client, cfg);
+    let _closed_ok = client.closed;
+    println_str(string.format("[pcfg-003] mode={0} PASS (TLS active)", vec.vec_of(mode)));
+}
+
+fn fail_unexpected_connect_success(client: PgClient, cfg: PgConfig, err_message: String) -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let closed_client = must_close(client, cfg);
+    let _closed_ok = closed_client.closed;
+    panic(err_message);
+}
+
+fn run_expect_failure(mode: String, cfg: PgConfig) -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let raw = connect(cfg);
+    match raw {
+        Ok(connected) => fail_unexpected_connect_success(
+            connected,
+            cfg,
+            string.format("tls example expected mode={0} to fail", vec.vec_of(mode))
+        ),
+        Err(_) => (),
+    };
+    println_str(string.format("[pcfg-003] mode={0} PASS (connect rejected as expected)", vec.vec_of(mode)));
+}
+
+fn main() -> Int effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    println_str("Run this with the TLS harness: scripts/tls/run-pcfg-003-live.sh or docker/tls/postgres.tls.compose.yml");
+
+    run_expect_failure("disable", tls_mode_config("localhost", "disable", false));
+    run_expect_success("prefer", tls_mode_config("localhost", "prefer", false));
+    run_expect_success("require", tls_mode_config("localhost", "require", false));
+    run_expect_success("verify-ca", tls_mode_config("localhost", "verify-ca", true));
+    run_expect_success("verify-full", tls_mode_config("localhost", "verify-full", true));
+
+    0
+}

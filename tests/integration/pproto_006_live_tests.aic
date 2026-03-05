@@ -1,0 +1,158 @@
+module pg.tests.integration.pproto_006_live;
+
+import std.io;
+import std.string;
+import std.tls;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.types;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    must_connect(cfg)
+}
+
+fn panic_prepare(err: PgError, cfg: PgConfig, statement_name: String) -> PgPrepareOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    PgPrepareOutcome {
+        client: must_connect(cfg),
+        statement: empty_prepared_statement(statement_name),
+    }
+}
+
+fn panic_pipeline(err: PgError, cfg: PgConfig) -> PgBatchQueryOutcome[PgClient] effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    PgBatchQueryOutcome {
+        client: must_connect(cfg),
+        results: vec.new_vec(),
+    }
+}
+
+fn panic_client(err: PgError, fallback: PgClient) -> PgClient effects { io } capabilities { io } {
+    panic(message(err));
+    fallback
+}
+
+fn must_connect(cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match connect(cfg) {
+        Ok(client) => client,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn must_prepare_with_param_oids(client: PgClient, statement_name: String, sql: String, parameter_type_oids: Vec[Int], cfg: PgConfig) -> PgPrepareOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match prepare_with_param_oids(client, statement_name, sql, parameter_type_oids) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_prepare(err, cfg, statement_name),
+    }
+}
+
+fn must_pipeline(raw: Result[PgBatchQueryOutcome[PgClient], PgError], cfg: PgConfig) -> PgBatchQueryOutcome[PgClient] effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match raw {
+        Ok(outcome) => outcome,
+        Err(err) => panic_pipeline(err, cfg),
+    }
+}
+
+fn try_close_prepared(client: PgClient, statement_name: String) -> PgClient effects { net, time } capabilities { net, time } {
+    match close_prepared(client, statement_name) {
+        Ok(next) => next,
+        Err(_) => client,
+    }
+}
+
+fn result_at(results: Vec[PgResult], index: Int) -> PgResult {
+    match vec.get(results, index) {
+        Some(v) => v,
+        None => empty_result(),
+    }
+}
+
+fn first_cell_as_int(result: PgResult) -> Int {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    let text: String = match cell {
+        Some(v) => v,
+        None => "0",
+    };
+    match string.parse_int(text) {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+#[test]
+fn test_live_pproto_006_pipeline_executes_prepared_operations_in_order() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let cfg = db_config();
+    let mut client = must_connect(cfg);
+
+    client = try_close_prepared(client, "pproto_006_add");
+    client = try_close_prepared(client, "pproto_006_mul");
+
+    let add_prepare = must_prepare_with_param_oids(
+        client,
+        "pproto_006_add",
+        "SELECT ($1::int + 1)::text",
+        vec.vec_of(pg_oid_int4()),
+        cfg
+    );
+    client = add_prepare.client;
+
+    let mul_prepare = must_prepare_with_param_oids(
+        client,
+        "pproto_006_mul",
+        "SELECT ($1::int * 2)::text",
+        vec.vec_of(pg_oid_int4()),
+        cfg
+    );
+    client = mul_prepare.client;
+
+    let op1 = PgPreparedPipelineOperation {
+        statement_name: "pproto_006_add",
+        params: vec.vec_of(ParamInt(1)),
+    };
+    let op2 = PgPreparedPipelineOperation {
+        statement_name: "pproto_006_mul",
+        params: vec.vec_of(ParamInt(5)),
+    };
+    let op3 = PgPreparedPipelineOperation {
+        statement_name: "pproto_006_add",
+        params: vec.vec_of(ParamInt(9)),
+    };
+    let operations = vec.append(
+        vec.append(vec.vec_of(op1), vec.vec_of(op2)),
+        vec.vec_of(op3)
+    );
+
+    let pipelined = must_pipeline(execute_prepared_pipeline_typed(client, operations), cfg);
+    assert(pipelined.results.len == 3);
+    assert(first_cell_as_int(result_at(pipelined.results, 0)) == 2);
+    assert(first_cell_as_int(result_at(pipelined.results, 1)) == 10);
+    assert(first_cell_as_int(result_at(pipelined.results, 2)) == 10);
+
+    client = pipelined.client;
+    client = try_close_prepared(client, "pproto_006_add");
+    client = try_close_prepared(client, "pproto_006_mul");
+
+    client = match close(client) {
+        Ok(next) => next,
+        Err(err) => panic_client(err, client),
+    };
+    let _closed_ok = client.closed;
+    ()
+}

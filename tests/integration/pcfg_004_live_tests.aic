@@ -1,0 +1,164 @@
+module pg.tests.integration.pcfg_004_live;
+
+import std.io;
+import std.string;
+import std.vec;
+import pg.client;
+import pg.config;
+import pg.errors;
+import pg.test_support;
+import pg.types;
+
+fn db_config() -> PgConfig {
+    let base = default_config();
+    let with_host = set_host_port(base, "127.0.0.1", 55432);
+    let with_authn = with_auth(with_host, "aic", "aicpass", "aicdb");
+    set_timeouts(with_authn, 5000, 5000)
+}
+
+fn panic_connect(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    test_support.must_connect_cfg(cfg)
+}
+
+fn panic_query(err: PgError, cfg: PgConfig) -> PgQueryOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    PgQueryOutcome {
+        client: test_support.must_connect_cfg(cfg),
+        result: empty_result(),
+    }
+}
+
+fn panic_failover(err: PgError, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    panic(message(err));
+    panic_connect(err, cfg)
+}
+
+fn must_close(client: PgClient, cfg: PgConfig) -> PgClient effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match close(client) {
+        Ok(next) => next,
+        Err(err) => panic_connect(err, cfg),
+    }
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn first_cell_text(result: PgResult) -> String {
+    let row = match vec.get(result.rows, 0) {
+        Some(v) => v,
+        None => PgRow { values: vec.new_vec() },
+    };
+    let cell: Option[String] = match vec.get(row.values, 0) {
+        Some(v) => v,
+        None => None(),
+    };
+    match cell {
+        Some(v) => v,
+        None => "",
+    }
+}
+
+fn must_query(client: PgClient, sql: String, cfg: PgConfig) -> PgQueryOutcome effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    match simple_query(client, sql) {
+        Ok(outcome) => outcome,
+        Err(err) => panic_query(err, cfg),
+    }
+}
+
+fn fail_unexpected_read_only_success(client: PgClient, cfg: PgConfig) -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let closed_client = must_close(client, cfg);
+    let _closed_ok = closed_client.closed;
+    panic("pcfg-004 target_session_attributes=read-only should reject a read-write node");
+}
+
+#[test]
+fn test_live_pcfg_004_failover_connect_skips_unreachable_primary_host() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let base = db_config();
+    let failover = PgFailoverConfig {
+        base: base,
+        hosts: vec.append(
+            vec.vec_of(PgFailoverHost {
+                host: "127.0.0.1",
+                port: 65530,
+            }),
+            vec.vec_of(PgFailoverHost {
+                host: "127.0.0.1",
+                port: 55432,
+            })
+        ),
+        max_retries_per_host: 0,
+        retry_delay_ms: 0,
+        strategy: Sequential(),
+        target_session_attributes: Any(),
+    };
+
+    let mut client = match connect_failover(failover) {
+        Ok(v) => v,
+        Err(err) => panic_failover(err, base),
+    };
+    let ping = must_query(client, "SELECT 1", base);
+    client = ping.client;
+    if string_equals(first_cell_text(ping.result), "1") {
+        ()
+    } else {
+        panic("pcfg-004 failover should connect to secondary host and return SELECT 1 result");
+    };
+    client = must_close(client, base);
+    let _closed_ok = client.closed;
+}
+
+#[test]
+fn test_live_pcfg_004_target_session_attributes_read_write_passes_for_primary() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let base = db_config();
+    let failover = PgFailoverConfig {
+        base: base,
+        hosts: vec.vec_of(PgFailoverHost {
+            host: "127.0.0.1",
+            port: 55432,
+        }),
+        max_retries_per_host: 0,
+        retry_delay_ms: 0,
+        strategy: Sequential(),
+        target_session_attributes: ReadWrite(),
+    };
+    let mut client = match connect_failover(failover) {
+        Ok(v) => v,
+        Err(err) => panic_failover(err, base),
+    };
+    let probe = must_query(client, "SHOW transaction_read_only", base);
+    client = probe.client;
+    if string_equals(first_cell_text(probe.result), "off") {
+        ()
+    } else {
+        panic("pcfg-004 target_session_attributes=read-write should accept read-write session");
+    };
+    client = must_close(client, base);
+    let _closed_ok = client.closed;
+}
+
+#[test]
+fn test_live_pcfg_004_target_session_attributes_read_only_rejects_read_write_node() -> () effects { io, net, time, rand } capabilities { io, net, time, rand } {
+    let base = db_config();
+    let failover = PgFailoverConfig {
+        base: base,
+        hosts: vec.vec_of(PgFailoverHost {
+            host: "127.0.0.1",
+            port: 55432,
+        }),
+        max_retries_per_host: 0,
+        retry_delay_ms: 0,
+        strategy: Sequential(),
+        target_session_attributes: ReadOnly(),
+    };
+    match connect_failover(failover) {
+        Ok(client) => fail_unexpected_read_only_success(client, base),
+        Err(err) => if string.contains(message(err), "target_session_attributes=read-only not satisfied") {
+            ()
+        } else {
+            panic("pcfg-004 read-only target-session-attributes should fail with deterministic mismatch error");
+        },
+    };
+    ()
+}

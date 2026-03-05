@@ -1,0 +1,770 @@
+module pg.tests.unit.pqa_002;
+
+import std.buffer;
+import std.bytes;
+import std.string;
+import std.vec;
+import pg.codec;
+import pg.errors;
+import pg.types;
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn expect_ok_bool[T, E](raw: Result[T, E]) -> Bool {
+    match raw {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn expect_ok_value[T](raw: Result[T, PgError], fallback: T) -> T {
+    match raw {
+        Ok(value) => value,
+        Err(_) => fallback,
+    }
+}
+
+fn expect_err[T](raw: Result[T, PgError]) -> Bool {
+    match raw {
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+fn int_from_u8(value: UInt8) -> Int {
+    let mut out = 0;
+    let mut current: UInt8 = 0u8;
+    while current != value {
+        current = current + 1u8;
+        out = out + 1;
+    };
+    out
+}
+
+fn int_from_i16(value: Int16) -> Int {
+    if value < 0i16 {
+        let mut out = 0;
+        let mut current: Int16 = 0i16;
+        while current > value {
+            current = current - 1i16;
+            out = out - 1;
+        };
+        out
+    } else {
+        let mut out = 0;
+        let mut current: Int16 = 0i16;
+        while current < value {
+            current = current + 1i16;
+            out = out + 1;
+        };
+        out
+    }
+}
+
+fn int_from_i32(value: Int32) -> Int {
+    if value < 0i32 {
+        let mut out = 0;
+        let mut current: Int32 = 0i32;
+        while current > value {
+            current = current - 1i32;
+            out = out - 1;
+        };
+        out
+    } else {
+        let mut out = 0;
+        let mut current: Int32 = 0i32;
+        while current < value {
+            current = current + 1i32;
+            out = out + 1;
+        };
+        out
+    }
+}
+
+fn i16_from_int(value: Int) -> Int16 {
+    if value < 0 {
+        let mut out: Int16 = 0i16;
+        let mut remaining = 0 - value;
+        while remaining > 0 {
+            out = out - 1i16;
+            remaining = remaining - 1;
+        };
+        out
+    } else {
+        let mut out: Int16 = 0i16;
+        let mut remaining = value;
+        while remaining > 0 {
+            out = out + 1i16;
+            remaining = remaining - 1;
+        };
+        out
+    }
+}
+
+fn i32_from_int(value: Int) -> Int32 {
+    if value < 0 {
+        let mut out: Int32 = 0i32;
+        let mut remaining = 0 - value;
+        while remaining > 0 {
+            out = out - 1i32;
+            remaining = remaining - 1;
+        };
+        out
+    } else {
+        let mut out: Int32 = 0i32;
+        let mut remaining = value;
+        while remaining > 0 {
+            out = out + 1i32;
+            remaining = remaining - 1;
+        };
+        out
+    }
+}
+
+fn u8_from_int(value: Int) -> UInt8 {
+    if value <= 0 {
+        0u8
+    } else {
+        let mut out: UInt8 = 0u8;
+        let mut remaining = value;
+        while remaining > 0 && out < 255u8 {
+            out = out + 1u8;
+            remaining = remaining - 1;
+        };
+        out
+    }
+}
+
+fn u8_values(values: Vec[Int]) -> Vec[UInt8] {
+    let mut out: Vec[UInt8] = vec.new_vec();
+    let mut i = 0;
+    while i < values.len {
+        let raw = match vec.get(values, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        out = vec.push(out, u8_from_int(raw));
+        i = i + 1;
+    };
+    out
+}
+
+fn bytes_from_values_or_empty(values: Vec[Int]) -> Bytes {
+    match bytes.from_byte_values(u8_values(values)) {
+        Ok(v) => v,
+        Err(_) => bytes.empty(),
+    }
+}
+
+fn bytes_equal(left: Bytes, right: Bytes) -> Bool {
+    if bytes.byte_len(left) != bytes.byte_len(right) {
+        false
+    } else {
+        let left_values = bytes.to_byte_values(left);
+        let right_values = bytes.to_byte_values(right);
+        let mut same = true;
+        let mut i = 0;
+        while i < left_values.len && same {
+            let left_byte: UInt8 = match vec.get(left_values, i) {
+                Some(v) => v,
+                None => 0u8,
+            };
+            let right_byte: UInt8 = match vec.get(right_values, i) {
+                Some(v) => v,
+                None => 0u8,
+            };
+            if left_byte == right_byte {
+                same = same;
+            } else {
+                same = false;
+            };
+            i = i + 1;
+        };
+        same
+    }
+}
+
+fn write_u8_as_int(buf: ByteBuffer, value: Int) -> Bool {
+    match buf_write_u8(buf, u8_from_int(value)) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn write_i16_as_int(buf: ByteBuffer, value: Int) -> Bool {
+    match buf_write_i16_be(buf, i16_from_int(value)) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn write_i32_as_int(buf: ByteBuffer, value: Int) -> Bool {
+    match buf_write_i32_be(buf, i32_from_int(value)) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn write_cstring_value(buf: ByteBuffer, value: String) -> Bool {
+    match buf_write_cstring(buf, value) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn write_raw_bytes(buf: ByteBuffer, value: Bytes) -> Bool {
+    match buf_write_bytes(buf, value) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn fallback_column() -> PgColumn {
+    PgColumn {
+        name: "",
+        table_oid: 0,
+        attr_number: 0,
+        type_oid: 0,
+        type_size: 0,
+        type_modifier: 0,
+        format_code: 0,
+    }
+}
+
+fn fallback_row() -> PgRow {
+    PgRow {
+        values: vec.new_vec(),
+    }
+}
+
+fn corpus_payload(length: Int, salt: Int) -> Bytes {
+    let mut values: Vec[Int] = vec.new_vec();
+    let mut i = 0;
+    while i < length {
+        let mixed = (i * 17 + salt * 29 + 13) % 256;
+        values = vec.push(values, mixed);
+        i = i + 1;
+    };
+    bytes_from_values_or_empty(values)
+}
+
+fn frame_tag(frame: Bytes) -> Int {
+    let buf = buffer_from_bytes(frame);
+    match buf_read_u8(buf) {
+        Ok(v) => int_from_u8(v),
+        Err(_) => -1,
+    }
+}
+
+fn frame_length(frame: Bytes) -> Int {
+    let buf = buffer_from_bytes(frame);
+    let _ignored_tag: UInt8 = match buf_read_u8(buf) {
+        Ok(v) => v,
+        Err(_) => 0u8,
+    };
+    match buf_read_i32_be(buf) {
+        Ok(v) => int_from_i32(v),
+        Err(_) => -1,
+    }
+}
+
+fn frame_payload(frame: Bytes) -> Bytes {
+    let buf = buffer_from_bytes(frame);
+    let _ignored_tag: UInt8 = match buf_read_u8(buf) {
+        Ok(v) => v,
+        Err(_) => 0u8,
+    };
+    let declared_len = match buf_read_i32_be(buf) {
+        Ok(v) => int_from_i32(v),
+        Err(_) => -1,
+    };
+    if declared_len < 4 {
+        bytes.empty()
+    } else {
+        match buf_read_bytes(buf, declared_len - 4) {
+            Ok(v) => v,
+            Err(_) => bytes.empty(),
+        }
+    }
+}
+
+fn encode_row_description_payload(columns: Vec[PgColumn]) -> Bytes {
+    let buf = new_buffer(2048);
+    let mut ok = write_i16_as_int(buf, columns.len);
+    let mut i = 0;
+    while i < columns.len && ok {
+        let column = match vec.get(columns, i) {
+            Some(v) => v,
+            None => fallback_column(),
+        };
+        ok = ok && write_cstring_value(buf, column.name);
+        ok = ok && write_i32_as_int(buf, column.table_oid);
+        ok = ok && write_i16_as_int(buf, column.attr_number);
+        ok = ok && write_i32_as_int(buf, column.type_oid);
+        ok = ok && write_i16_as_int(buf, column.type_size);
+        ok = ok && write_i32_as_int(buf, column.type_modifier);
+        ok = ok && write_i16_as_int(buf, column.format_code);
+        i = i + 1;
+    };
+    if ok {
+        buffer_to_bytes(buf)
+    } else {
+        bytes.empty()
+    }
+}
+
+fn option_string_equals(left: Option[String], right: Option[String]) -> Bool {
+    match left {
+        Some(lv) => match right {
+            Some(rv) => string_equals(lv, rv),
+            None => false,
+        },
+        None => match right {
+            Some(_) => false,
+            None => true,
+        },
+    }
+}
+
+fn encode_data_row_payload(values: Vec[Option[String]]) -> Bytes {
+    let buf = new_buffer(2048);
+    let mut ok = write_i16_as_int(buf, values.len);
+    let mut i = 0;
+    while i < values.len && ok {
+        let value: Option[String] = match vec.get(values, i) {
+            Some(v) => v,
+            None => None(),
+        };
+        let has_text = match value {
+            Some(_) => true,
+            None => false,
+        };
+        if has_text {
+            let text = match value {
+                Some(v) => v,
+                None => "",
+            };
+            let raw = bytes.from_string(text);
+            ok = ok && write_i32_as_int(buf, bytes.byte_len(raw));
+            ok = ok && write_raw_bytes(buf, raw);
+        } else {
+            ok = ok && write_i32_as_int(buf, -1);
+        };
+        i = i + 1;
+    };
+    if ok {
+        buffer_to_bytes(buf)
+    } else {
+        bytes.empty()
+    }
+}
+
+fn encode_parameter_description_payload(count: Int, oids: Vec[Int]) -> Bytes {
+    let buf = new_buffer(1024);
+    let mut ok = write_i16_as_int(buf, count);
+    let mut i = 0;
+    while i < oids.len && ok {
+        let oid = match vec.get(oids, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        ok = ok && write_i32_as_int(buf, oid);
+        i = i + 1;
+    };
+    if ok {
+        buffer_to_bytes(buf)
+    } else {
+        bytes.empty()
+    }
+}
+
+fn encode_copy_response_payload(format: Int, count: Int, column_formats: Vec[Int]) -> Bytes {
+    let buf = new_buffer(1024);
+    let mut ok = write_u8_as_int(buf, format);
+    ok = ok && write_i16_as_int(buf, count);
+    let mut i = 0;
+    while i < column_formats.len && ok {
+        let code = match vec.get(column_formats, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        ok = ok && write_i16_as_int(buf, code);
+        i = i + 1;
+    };
+    if ok {
+        buffer_to_bytes(buf)
+    } else {
+        bytes.empty()
+    }
+}
+
+fn bytes_prefix(data: Bytes, prefix_len: Int) -> Bytes {
+    let raw = bytes.to_byte_values(data);
+    let end = if prefix_len < 0 {
+        0
+    } else if prefix_len > raw.len {
+        raw.len
+    } else {
+        prefix_len
+    };
+    match bytes.from_byte_values(vec.slice(raw, 0, end)) {
+        Ok(v) => v,
+        Err(_) => bytes.empty(),
+    }
+}
+
+fn test_columns_seed() -> Vec[PgColumn] {
+    let mut columns: Vec[PgColumn] = vec.new_vec();
+    columns = vec.push(columns, PgColumn {
+        name: "id",
+        table_oid: 42,
+        attr_number: 1,
+        type_oid: pg_oid_int4(),
+        type_size: 4,
+        type_modifier: -1,
+        format_code: pg_format_text(),
+    });
+    columns = vec.push(columns, PgColumn {
+        name: "name",
+        table_oid: 42,
+        attr_number: 2,
+        type_oid: pg_oid_text(),
+        type_size: -1,
+        type_modifier: 0,
+        format_code: pg_format_text(),
+    });
+    columns = vec.push(columns, PgColumn {
+        name: "score_bin",
+        table_oid: 0,
+        attr_number: 0,
+        type_oid: pg_oid_float8(),
+        type_size: 8,
+        type_modifier: 0,
+        format_code: pg_format_binary(),
+    });
+    columns
+}
+
+fn column_equals(left: PgColumn, right: PgColumn) -> Bool {
+    string_equals(left.name, right.name)
+        && left.table_oid == right.table_oid
+        && left.attr_number == right.attr_number
+        && left.type_oid == right.type_oid
+        && left.type_size == right.type_size
+        && left.type_modifier == right.type_modifier
+        && left.format_code == right.format_code
+}
+
+fn data_values_seed(count: Int, salt: Int) -> Vec[Option[String]] {
+    let mut values: Vec[Option[String]] = vec.new_vec();
+    let mut i = 0;
+    while i < count {
+        if ((i + salt) % 3) == 0 {
+            values = vec.push(values, None());
+        } else {
+            let token = string.format(
+                "pqa_{0}_{1}",
+                vec.append(vec.vec_of(string.int_to_string(salt)), vec.vec_of(string.int_to_string(i)))
+            );
+            values = vec.push(values, Some(token));
+        };
+        i = i + 1;
+    };
+    values
+}
+
+fn text_columns_for_count(count: Int) -> Vec[PgColumn] {
+    let mut columns: Vec[PgColumn] = vec.new_vec();
+    let mut i = 0;
+    while i < count {
+        let name = string.format("c{0}", vec.vec_of(string.int_to_string(i)));
+        columns = vec.push(columns, PgColumn {
+            name: name,
+            table_oid: 0,
+            attr_number: i + 1,
+            type_oid: pg_oid_text(),
+            type_size: -1,
+            type_modifier: 0,
+            format_code: pg_format_text(),
+        });
+        i = i + 1;
+    };
+    columns
+}
+
+#[test]
+fn test_pqa_002_encode_typed_message_roundtrip_property_corpus() -> () {
+    let lengths = vec.append(
+        vec.append(
+            vec.append(vec.vec_of(0), vec.vec_of(1)),
+            vec.append(vec.vec_of(2), vec.vec_of(3))
+        ),
+        vec.append(
+            vec.append(
+                vec.append(vec.vec_of(7), vec.vec_of(8)),
+                vec.append(vec.vec_of(15), vec.vec_of(16))
+            ),
+            vec.append(vec.vec_of(31), vec.vec_of(64))
+        )
+    );
+    let tags = vec.append(
+        vec.append(vec.vec_of(0), vec.vec_of(65)),
+        vec.append(vec.vec_of(90), vec.vec_of(255))
+    );
+
+    let mut ti = 0;
+    while ti < tags.len {
+        let tag = match vec.get(tags, ti) {
+            Some(v) => v,
+            None => 0,
+        };
+        let mut li = 0;
+        while li < lengths.len {
+            let payload_len = match vec.get(lengths, li) {
+                Some(v) => v,
+                None => 0,
+            };
+            let payload = corpus_payload(payload_len, ti * 97 + li * 31);
+            let encoded = encode_typed_message(tag, payload);
+            assert(expect_ok_bool(encoded));
+            let frame = expect_ok_value(encoded, bytes.empty());
+            assert(frame_tag(frame) == tag);
+            assert(frame_length(frame) == payload_len + 4);
+            assert(bytes.byte_len(frame) == payload_len + 5);
+            assert(bytes_equal(frame_payload(frame), payload));
+            li = li + 1;
+        };
+        ti = ti + 1;
+    };
+
+    assert(expect_err(encode_typed_message(-1, bytes.empty())));
+    assert(expect_err(encode_typed_message(256, bytes.empty())));
+}
+
+#[test]
+fn test_pqa_002_parse_roundtrip_properties_for_row_data_parameter_and_copy_frames() -> () {
+    let columns_seed = test_columns_seed();
+    let mut count = 0;
+    while count <= columns_seed.len {
+        let columns = vec.slice(columns_seed, 0, count);
+        let payload = encode_row_description_payload(columns);
+        let parsed = parse_row_description(payload);
+        assert(expect_ok_bool(parsed));
+        let parsed_columns: Vec[PgColumn] = match parsed {
+            Ok(v) => v,
+            Err(_) => vec.new_vec(),
+        };
+        assert(parsed_columns.len == count);
+
+        let mut i = 0;
+        while i < count {
+            let expected = match vec.get(columns, i) {
+                Some(v) => v,
+                None => fallback_column(),
+            };
+            let actual = match vec.get(parsed_columns, i) {
+                Some(v) => v,
+                None => fallback_column(),
+            };
+            assert(column_equals(actual, expected));
+            i = i + 1;
+        };
+        count = count + 1;
+    };
+
+    let data_counts = vec.append(
+        vec.append(vec.vec_of(0), vec.vec_of(1)),
+        vec.append(vec.vec_of(3), vec.vec_of(5))
+    );
+    let mut ci = 0;
+    while ci < data_counts.len {
+        let value_count = match vec.get(data_counts, ci) {
+            Some(v) => v,
+            None => 0,
+        };
+        let values = data_values_seed(value_count, ci + 3);
+        let payload = encode_data_row_payload(values);
+
+        let parsed_plain = parse_data_row(payload);
+        assert(expect_ok_bool(parsed_plain));
+        let row_plain = match parsed_plain {
+            Ok(v) => v,
+            Err(_) => fallback_row(),
+        };
+        assert(row_plain.values.len == value_count);
+
+        let mut i = 0;
+        while i < value_count {
+            let expected: Option[String] = match vec.get(values, i) {
+                Some(v) => v,
+                None => None(),
+            };
+            let actual: Option[String] = match vec.get(row_plain.values, i) {
+                Some(v) => v,
+                None => None(),
+            };
+            assert(option_string_equals(actual, expected));
+            i = i + 1;
+        };
+
+        let parsed_typed = parse_data_row_with_columns(payload, text_columns_for_count(value_count));
+        assert(expect_ok_bool(parsed_typed));
+        let row_typed = match parsed_typed {
+            Ok(v) => v,
+            Err(_) => fallback_row(),
+        };
+        assert(row_typed.values.len == value_count);
+
+        ci = ci + 1;
+    };
+
+    let oids_a: Vec[Int] = vec.new_vec();
+    let oids_b = vec.vec_of(pg_oid_int4());
+    let oids_c = vec.append(
+        vec.append(vec.vec_of(pg_oid_text()), vec.vec_of(pg_oid_timestamptz())),
+        vec.vec_of(pg_oid_jsonb())
+    );
+    let mut oid_sets: Vec[Vec[Int]] = vec.new_vec();
+    oid_sets = vec.push(oid_sets, oids_a);
+    oid_sets = vec.push(oid_sets, oids_b);
+    oid_sets = vec.push(oid_sets, oids_c);
+
+    let mut oi = 0;
+    while oi < oid_sets.len {
+        let expected: Vec[Int] = match vec.get(oid_sets, oi) {
+            Some(v) => v,
+            None => vec.new_vec(),
+        };
+        let payload = encode_parameter_description_payload(expected.len, expected);
+        let parsed = parse_parameter_description(payload);
+        assert(expect_ok_bool(parsed));
+        let actual: Vec[Int] = match parsed {
+            Ok(v) => v,
+            Err(_) => vec.new_vec(),
+        };
+        assert(actual.len == expected.len);
+
+        let mut i = 0;
+        while i < expected.len {
+            let expected_oid = match vec.get(expected, i) {
+                Some(v) => v,
+                None => -1,
+            };
+            let actual_oid = match vec.get(actual, i) {
+                Some(v) => v,
+                None => -2,
+            };
+            assert(actual_oid == expected_oid);
+            i = i + 1;
+        };
+        oi = oi + 1;
+    };
+
+    let mut format = 0;
+    while format <= 1 {
+        let mut column_count = 0;
+        while column_count <= 4 {
+            let mut column_formats: Vec[Int] = vec.new_vec();
+            let mut i = 0;
+            while i < column_count {
+                column_formats = vec.push(column_formats, (i + format) % 2);
+                i = i + 1;
+            };
+
+            let payload = encode_copy_response_payload(format, column_count, column_formats);
+            let parsed = parse_copy_response(payload);
+            assert(expect_ok_bool(parsed));
+            let empty_column_formats: Vec[Int] = vec.new_vec();
+            let response = match parsed {
+                Ok(v) => v,
+                Err(_) => PgCopyResponse {
+                    format: -1,
+                    column_formats: empty_column_formats,
+                },
+            };
+
+            assert(response.format == format);
+            assert(response.column_formats.len == column_count);
+            let mut j = 0;
+            while j < column_count {
+                let expected_code = match vec.get(column_formats, j) {
+                    Some(v) => v,
+                    None => -1,
+                };
+                let actual_code = match vec.get(response.column_formats, j) {
+                    Some(v) => v,
+                    None => -2,
+                };
+                assert(actual_code == expected_code);
+                j = j + 1;
+            };
+
+            column_count = column_count + 1;
+        };
+        format = format + 1;
+    };
+}
+
+#[test]
+fn test_pqa_002_malformed_frame_corpus_is_rejected_without_flaky_randomness() -> () {
+    let row_desc_valid = encode_row_description_payload(vec.vec_of(PgColumn {
+        name: "id",
+        table_oid: 1,
+        attr_number: 1,
+        type_oid: pg_oid_int4(),
+        type_size: 4,
+        type_modifier: -1,
+        format_code: pg_format_text(),
+    }));
+    let row_desc_cuts = vec.append(
+        vec.append(vec.vec_of(0), vec.vec_of(1)),
+        vec.append(
+            vec.append(vec.vec_of(2), vec.vec_of(5)),
+            vec.vec_of(bytes.byte_len(row_desc_valid) - 1)
+        )
+    );
+    let mut i = 0;
+    while i < row_desc_cuts.len {
+        let cut = match vec.get(row_desc_cuts, i) {
+            Some(v) => v,
+            None => 0,
+        };
+        let malformed = bytes_prefix(row_desc_valid, cut);
+        assert(expect_err(parse_row_description(malformed)));
+        i = i + 1;
+    };
+
+    let none_text: Option[String] = None();
+    let data_row_valid = encode_data_row_payload(vec.append(vec.vec_of(Some("alpha")), vec.vec_of(none_text)));
+    let data_row_cuts = vec.append(
+        vec.append(vec.vec_of(0), vec.vec_of(1)),
+        vec.append(vec.vec_of(4), vec.vec_of(bytes.byte_len(data_row_valid) - 1))
+    );
+    let mut j = 0;
+    while j < data_row_cuts.len {
+        let cut = match vec.get(data_row_cuts, j) {
+            Some(v) => v,
+            None => 0,
+        };
+        let malformed = bytes_prefix(data_row_valid, cut);
+        assert(expect_err(parse_data_row(malformed)));
+        j = j + 1;
+    };
+
+    let param_desc_short = encode_parameter_description_payload(2, vec.vec_of(pg_oid_int4()));
+    assert(expect_err(parse_parameter_description(param_desc_short)));
+    assert(expect_err(parse_parameter_description(bytes.empty())));
+
+    let empty_column_formats: Vec[Int] = vec.new_vec();
+    let copy_bad_format = encode_copy_response_payload(2, 0, empty_column_formats);
+    assert(expect_err(parse_copy_response(copy_bad_format)));
+
+    let empty_column_formats_2: Vec[Int] = vec.new_vec();
+    let copy_negative_count = encode_copy_response_payload(0, -1, empty_column_formats_2);
+    assert(expect_err(parse_copy_response(copy_negative_count)));
+
+    let copy_truncated = encode_copy_response_payload(1, 2, vec.vec_of(1));
+    assert(expect_err(parse_copy_response(copy_truncated)));
+}

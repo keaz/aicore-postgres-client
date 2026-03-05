@@ -1,0 +1,152 @@
+module pg.tests.unit.pcfg_004;
+
+import std.string;
+import std.vec;
+import pg.config;
+import pg.errors;
+
+fn expect_ok_bool[T, E](raw: Result[T, E]) -> Bool {
+    match raw {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn expect_ok_value[T](raw: Result[T, PgError], fallback: T) -> T {
+    match raw {
+        Ok(value) => value,
+        Err(_) => fallback,
+    }
+}
+
+fn expect_err_message[T](raw: Result[T, PgError]) -> String {
+    match raw {
+        Ok(_) => "",
+        Err(err) => message(err),
+    }
+}
+
+fn string_equals(left: String, right: String) -> Bool {
+    string.len(left) == string.len(right) && string.contains(left, right)
+}
+
+fn empty_failover_hosts() -> Vec[PgFailoverHost] {
+    let hosts: Vec[PgFailoverHost] = vec.new_vec();
+    hosts
+}
+
+fn host_at(hosts: Vec[PgFailoverHost], index: Int) -> PgFailoverHost {
+    match vec.get(hosts, index) {
+        Some(v) => v,
+        None => PgFailoverHost {
+            host: "",
+            port: 0,
+        },
+    }
+}
+
+#[test]
+fn test_pcfg_004_parse_failover_hosts_supports_multi_host_and_default_port() -> () {
+    let parsed = parse_failover_hosts("db1.internal:5432,db2.internal,[2001:db8::1]:5544", 6543);
+    assert(expect_ok_bool(parsed));
+    let hosts = expect_ok_value(parsed, empty_failover_hosts());
+    assert(hosts.len == 3);
+
+    let first = host_at(hosts, 0);
+    let second = host_at(hosts, 1);
+    let third = host_at(hosts, 2);
+
+    assert(string_equals(first.host, "db1.internal"));
+    assert(first.port == 5432);
+    assert(string_equals(second.host, "db2.internal"));
+    assert(second.port == 6543);
+    assert(string_equals(third.host, "2001:db8::1"));
+    assert(third.port == 5544);
+}
+
+#[test]
+fn test_pcfg_004_parse_failover_conninfo_reads_uri_options() -> () {
+    let raw = parse_failover_conninfo(
+        "postgresql://aic:aicpass@127.0.0.1:55432/aicdb?hosts=192.0.2.1:6000,127.0.0.1:55432&failover_strategy=random&failover_max_retries=2&failover_retry_delay_ms=15&target_session_attributes=read-write"
+    );
+    assert(expect_ok_bool(raw));
+    let cfg = expect_ok_value(raw, default_failover_config(default_config()));
+
+    assert(cfg.hosts.len == 2);
+    assert(cfg.max_retries_per_host == 2);
+    assert(cfg.retry_delay_ms == 15);
+    match cfg.strategy {
+        Random() => assert(true),
+        _ => assert(false),
+    };
+    match cfg.target_session_attributes {
+        ReadWrite() => assert(true),
+        _ => assert(false),
+    };
+}
+
+#[test]
+fn test_pcfg_004_parse_target_session_attributes_accepts_aliases() -> () {
+    let rw = parse_target_session_attributes("read_write");
+    let ro = parse_target_session_attributes("readonly");
+    let any = parse_target_session_attributes("any");
+
+    assert(expect_ok_bool(rw));
+    assert(expect_ok_bool(ro));
+    assert(expect_ok_bool(any));
+
+    match expect_ok_value(rw, Any()) {
+        ReadWrite() => assert(true),
+        _ => assert(false),
+    };
+    match expect_ok_value(ro, Any()) {
+        ReadOnly() => assert(true),
+        _ => assert(false),
+    };
+    match expect_ok_value(any, ReadOnly()) {
+        Any() => assert(true),
+        _ => assert(false),
+    };
+}
+
+#[test]
+fn test_pcfg_004_normalize_failover_config_rejects_invalid_values() -> () {
+    let base = default_config();
+    let invalid_hosts = PgFailoverConfig {
+        base: base,
+        hosts: vec.new_vec(),
+        max_retries_per_host: 0,
+        retry_delay_ms: 0,
+        strategy: Sequential(),
+        target_session_attributes: Any(),
+    };
+    let invalid_retries = PgFailoverConfig {
+        base: base,
+        hosts: vec.vec_of(PgFailoverHost {
+            host: "127.0.0.1",
+            port: 5432,
+        }),
+        max_retries_per_host: -1,
+        retry_delay_ms: 0,
+        strategy: Sequential(),
+        target_session_attributes: Any(),
+    };
+
+    assert(string_equals(
+        expect_err_message(normalize_failover_config(invalid_hosts)),
+        "failover hosts must not be empty"
+    ));
+    assert(string_equals(
+        expect_err_message(normalize_failover_config(invalid_retries)),
+        "failover_max_retries must be >= 0"
+    ));
+}
+
+#[test]
+fn test_pcfg_004_parse_failover_conninfo_rejects_invalid_host_entry() -> () {
+    let raw = parse_failover_conninfo(
+        "postgresql://aic:aicpass@127.0.0.1:55432/aicdb?hosts=127.0.0.1:bad"
+    );
+    let err = expect_err_message(raw);
+    assert(string.contains(err, "invalid failover host"));
+}
